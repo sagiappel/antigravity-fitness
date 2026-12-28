@@ -173,7 +173,7 @@ function renderOverview() {
   const tierGroups = [
     { tier: 1, title: 'שכבה 1 — תרגילי העוגן (שוברים שיאים)' },
     { tier: 2, title: 'שכבה 2 — תמיכה, איזון ובריאות' },
-    { tier: 3, title: 'ליבה ושחרור חובה' },
+    { tier: 3, title: 'פינישר בטן וליבה (3 תרגילים ברצף × 3 סבבים) + שחרור' },
   ];
 
   let html = '';
@@ -201,12 +201,17 @@ function renderOverview() {
       const restSec = getExerciseRestSec(appState.persisted, ex);
       const isCustomRest = appState.persisted.customRestSec?.[ex.id] !== undefined;
 
+      const circuitBadge = ex.circuitGroup
+        ? `<span class="stage-badge-mini" style="background:var(--accent-primary-soft);color:var(--accent-primary)">סבב בטן ${ex.circuitPos || ''}/3 · ×${ex.sets}</span>`
+        : '';
+
       html += `
         <button type="button" class="exercise-card" data-ex-index="${idx}">
           <div class="ex-thumb-wrap" aria-hidden="true">${svg}</div>
           <div class="ex-card-main">
             <div class="ex-card-top">
               ${ex.anchorNum ? `<span class="anchor-badge">עוגן #${ex.anchorLabel || ex.anchorNum}</span>` : ''}
+              ${circuitBadge}
               ${stageBadge}
               ${ex.unilateral ? `<span class="left-badge-mini">שמאל קודם${extraLeftActive ? ' +1' : ''}</span>` : ''}
             </div>
@@ -344,8 +349,17 @@ function renderActiveExercise() {
   const totalEx = appState.activeExercises.length;
   const totalSets = ex.sets;
 
-  $('active-ex-counter').textContent = `תרגיל ${appState.activeExIndex + 1} מתוך ${totalEx}`;
-  $('active-set-counter').textContent = `סט ${appState.activeSetNum} / ${totalSets}`;
+  if (ex.circuitGroup) {
+    const cIndices = appState.activeExercises
+      .map((item, idx) => (item.circuitGroup === ex.circuitGroup ? idx : -1))
+      .filter((idx) => idx >= 0);
+    const cPos = cIndices.indexOf(appState.activeExIndex) + 1;
+    $('active-ex-counter').textContent = `סבב בטן · תרגיל ${cPos} מתוך ${cIndices.length}`;
+    $('active-set-counter').textContent = `סבב ${appState.activeSetNum} / ${totalSets}`;
+  } else {
+    $('active-ex-counter').textContent = `תרגיל ${appState.activeExIndex + 1} מתוך ${totalEx}`;
+    $('active-set-counter').textContent = `סט ${appState.activeSetNum} / ${totalSets}`;
+  }
 
   const progressPct = ((appState.activeExIndex + (appState.activeSetNum - 1) / totalSets) / totalEx) * 100;
   $('active-progress-fill').style.width = `${Math.max(8, Math.min(100, progressPct))}%`;
@@ -467,19 +481,25 @@ function updatePrimaryCtaLabel() {
   }
 
   if (appState.timer.mode === 'rest') {
-    btnLabel.textContent = `המשך לסט ${appState.activeSetNum}`;
+    btnLabel.textContent = ex.circuitGroup
+      ? `המשך (סבב ${appState.activeSetNum}/${ex.sets})`
+      : `המשך לסט ${appState.activeSetNum}`;
     return;
   }
 
   if (ex.isIsometric) {
-    btnLabel.textContent = `התחל החזקה · סט ${appState.activeSetNum} (${appState.currentRepInput} שנ׳)`;
+    btnLabel.textContent = ex.circuitGroup
+      ? `התחל החזקה · סבב ${appState.activeSetNum}/${ex.sets} (${appState.currentRepInput} שנ׳)`
+      : `התחל החזקה · סט ${appState.activeSetNum} (${appState.currentRepInput} שנ׳)`;
   } else if (
     appState.activeExIndex === appState.activeExercises.length - 1 &&
     appState.activeSetNum === ex.sets
   ) {
     btnLabel.textContent = 'סיים אימון והפק לוג';
   } else {
-    btnLabel.textContent = `סיימתי סט ${appState.activeSetNum}`;
+    btnLabel.textContent = ex.circuitGroup
+      ? `סיימתי (סבב ${appState.activeSetNum}/${ex.sets}) → הבא ברצף`
+      : `סיימתי סט ${appState.activeSetNum}`;
   }
 }
 
@@ -636,6 +656,49 @@ function finishCurrentSetAndAdvance() {
   appState.setLogs[ex.id].push(appState.currentRepInput);
 
   const restToUse = getExerciseRestSec(appState.persisted, ex);
+
+  // REAL BACK-TO-BACK CIRCUIT FLOW (3 core exercises back-to-back × 3 rounds!)
+  if (ex.circuitGroup) {
+    const circuitIndices = appState.activeExercises
+      .map((item, idx) => (item.circuitGroup === ex.circuitGroup ? idx : -1))
+      .filter((idx) => idx >= 0);
+    const posInCircuit = circuitIndices.indexOf(appState.activeExIndex);
+    const isLastInCircuit = posInCircuit === circuitIndices.length - 1;
+
+    stopTimer();
+    if (!isLastInCircuit) {
+      // Advance immediately to the NEXT exercise in the circuit (same round!)
+      appState.activeExIndex = circuitIndices[posInCircuit + 1];
+      renderActiveExercise();
+      startRestTimer(restToUse); // Short ~15s transition rest (or user's custom rest)
+      showToast(`🔥 ברצף לתרגיל הבא בסבב ${appState.activeSetNum}/${ex.sets}!`);
+      return;
+    }
+
+    // Finished the last exercise of the current round!
+    if (appState.activeSetNum < ex.sets) {
+      appState.activeSetNum += 1;
+      appState.activeExIndex = circuitIndices[0]; // Loop back to 1st core exercise!
+      renderActiveExercise();
+      startRestTimer(restToUse); // ~45s rest between full rounds!
+      showToast(`✅ סיימת סבב ${appState.activeSetNum - 1}! מנוחה קצרה ומתחילים סבב ${appState.activeSetNum}/${ex.sets}`);
+      return;
+    }
+
+    // Finished ALL 3 rounds of the 3-exercise circuit -> advance to next exercise after circuit (Dead Hang)
+    const afterCircuitIdx = circuitIndices[circuitIndices.length - 1] + 1;
+    if (afterCircuitIdx < appState.activeExercises.length) {
+      appState.activeExIndex = afterCircuitIdx;
+      appState.activeSetNum = 1;
+      renderActiveExercise();
+      startRestTimer(getExerciseRestSec(appState.persisted, getCurrentExercise()));
+      showToast(`💪 כל 3 סבבי הבטן הושלמו! עוברים ל-${getCurrentExercise().nameHe}`);
+      return;
+    }
+
+    completeEntireWorkout();
+    return;
+  }
 
   if (appState.activeSetNum < ex.sets) {
     appState.activeSetNum += 1;
