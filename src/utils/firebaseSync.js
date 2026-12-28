@@ -23,6 +23,7 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   setDoc,
 } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js';
 
@@ -345,6 +346,7 @@ function stopListeners() {
 
 let statusCallbackRef = null;
 let errorCallbackRef = null;
+let forceTwoWayMergeFn = null;
 
 function notifyStatus(status, err = null) {
   if (err) {
@@ -357,6 +359,50 @@ function notifyStatus(status, err = null) {
   statusCallbackRef?.(status, lastSyncError);
 }
 
+/**
+ * Atomically add +delta water sips in Firestore via Transaction (Phone + Computer TRUE SUM!).
+ * Prevents a device showing 0 from ever overwriting 5 in the cloud.
+ */
+export async function addCloudWaterSip(todayDateStr, delta = 1) {
+  if (!currentUser || !todayDateStr) return null;
+  notifyStatus('syncing');
+  try {
+    const stateRef = doc(db, 'users', currentUser.uid, 'fitness', 'state');
+    const finalCount = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(stateRef);
+      const existing = snap.exists() ? snap.data() : {};
+      const prevSips = existing.sipsToday || { date: '', count: 0 };
+      const baseCount = prevSips.date === todayDateStr ? Number(prevSips.count) || 0 : 0;
+      const nextCount = Math.max(0, Math.min(500, Math.round(baseCount + delta)));
+      tx.set(
+        stateRef,
+        {
+          sipsToday: { date: String(todayDateStr).slice(0, 32), count: nextCount },
+          updatedAt: Date.now(),
+        },
+        { merge: true }
+      );
+      return nextCount;
+    });
+    notifyStatus('synced');
+    return finalCount;
+  } catch (err) {
+    console.error('[FirebaseSync] atomic sip add failed:', err);
+    notifyStatus('error', err);
+    return null;
+  }
+}
+
+/**
+ * Trigger a full safe two-way merge (Read Cloud -> Merge with Local -> Push Merged).
+ * Never blindly overwrites cloud with stale local 0s!
+ */
+export async function forceTwoWaySync() {
+  if (!currentUser || !forceTwoWayMergeFn) return false;
+  await forceTwoWayMergeFn(currentUser);
+  return true;
+}
+
 export function pushStateToCloud(localState, immediate = false) {
   if (!currentUser || isApplyingRemote) return;
   clearTimeout(statePushTimer);
@@ -365,8 +411,15 @@ export function pushStateToCloud(localState, immediate = false) {
     notifyStatus('syncing');
     try {
       const ref = doc(db, 'users', currentUser.uid, 'fitness', 'state');
-      localState.updatedAt = Date.now();
-      await setDoc(ref, sanitizeStateForFirestore(localState), { merge: true });
+      // Always perform safe read-merge-write transaction so two devices NEVER clobber each other!
+      await runTransaction(db, async (tx) => {
+        const snap = await tx.get(ref);
+        const remote = snap.exists() ? snap.data() : null;
+        localState.updatedAt = Date.now();
+        const safeMerged = remote ? mergeFitnessStates(localState, remote) : localState;
+        safeMerged.updatedAt = Date.now();
+        tx.set(ref, sanitizeStateForFirestore(safeMerged), { merge: true });
+      });
       notifyStatus('synced');
     } catch (err) {
       console.error('[FirebaseSync] state push failed:', err);
@@ -506,6 +559,8 @@ export function initFirebaseSync({
       notifyStatus('error', err);
     }
   }
+
+  forceTwoWayMergeFn = runTwoWayMergeSync;
 
   // Re-sync automatically when returning from background or regaining internet connection!
   if (typeof window !== 'undefined') {

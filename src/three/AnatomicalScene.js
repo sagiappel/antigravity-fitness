@@ -6,7 +6,7 @@ import {
   RIG_DIMS,
   resetRigAndProps,
   smoothstep,
-} from './exerciseAnimations.js?v=5';
+} from './exerciseAnimations.js?v=8';
 
 export const ALL_MUSCLE_IDS = [
   'upper_chest',
@@ -41,6 +41,7 @@ export const ALL_MUSCLE_IDS = [
 const UNILATERAL_LEFT_ANIMS = new Set([
   'lateral_raise_single',
   'overhead_triceps_single',
+  'supported_db_row',
   'step_down',
   'long_lever_bridge',
   'hip_abduction',
@@ -64,6 +65,7 @@ const THEME_PALETTES = {
     propMetal: 0x8b98aa,
     propPad: 0x181f2a,
     propWood: 0x5c4635,
+    propBand: 0x14b8a6,
     matColor: 0x192536,
     wallColor: 0x232b38,
     wallFrameColor: 0x181f2a,
@@ -94,6 +96,7 @@ const THEME_PALETTES = {
     propMetal: 0x9aa4b2,
     propPad: 0x26303e,
     propWood: 0x8b6b4d,
+    propBand: 0x0d9488,
     matColor: 0x1c4b5a,
     wallColor: 0xded7c9,
     wallFrameColor: 0xbcb4a5,
@@ -919,6 +922,14 @@ export class AnatomicalViewer {
       roughnessMap: clayTex.roughnessMap,
       metalness: 0.04,
     });
+    this.propBandMat = new THREE.MeshStandardMaterial({
+      color: p.propBand,
+      roughness: 0.78,
+      roughnessMap: clayTex.roughnessMap,
+      bumpMap: clayTex.bumpMap,
+      bumpScale: 0.0022,
+      metalness: 0.04,
+    });
     this.matExerciseMat = new THREE.MeshStandardMaterial({
       color: p.matColor,
       roughness: 0.86,
@@ -1292,6 +1303,110 @@ export class AnatomicalViewer {
     lowStep.visible = false;
     this.scene.add(lowStep);
     this.props.lowStep = lowStep;
+
+    // 11. Dynamic 3D Resistance Band (for Band Face Pulls; stretches dynamically from anchor to both hands)
+    const band = new THREE.Group();
+
+    const anchorMesh = new THREE.Group();
+    const anchorRing = new THREE.Mesh(
+      new THREE.TorusGeometry(0.026, 0.008, 12, 22),
+      this.propDarkMat
+    );
+    anchorRing.rotation.x = Math.PI / 2;
+    anchorRing.castShadow = true;
+    anchorMesh.add(anchorRing);
+
+    const anchorKnot = new THREE.Mesh(
+      new THREE.SphereGeometry(0.014, 12, 10),
+      this.propBandMat
+    );
+    anchorKnot.castShadow = true;
+    anchorMesh.add(anchorKnot);
+    band.add(anchorMesh);
+
+    const strandGeo = new THREE.CylinderGeometry(0.0085, 0.0085, 1.0, 10);
+    const leftStrand = new THREE.Mesh(strandGeo, this.propBandMat);
+    leftStrand.castShadow = true;
+    band.add(leftStrand);
+
+    const rightStrand = new THREE.Mesh(strandGeo, this.propBandMat);
+    rightStrand.castShadow = true;
+    band.add(rightStrand);
+
+    const makeBandHandle = () => {
+      const h = new THREE.Group();
+      const grip = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.0145, 0.0145, 0.112, 14),
+        this.propPadMat
+      );
+      grip.castShadow = true;
+      h.add(grip);
+
+      const capGeo = new THREE.CylinderGeometry(0.016, 0.016, 0.012, 12);
+      for (const s of [-1, 1]) {
+        const cap = new THREE.Mesh(capGeo, this.propDarkMat);
+        cap.position.y = s * 0.056;
+        h.add(cap);
+      }
+      return h;
+    };
+
+    const leftHandle = makeBandHandle();
+    const rightHandle = makeBandHandle();
+    band.add(leftHandle);
+    band.add(rightHandle);
+
+    // Zero-allocation scratch math for per-frame dynamic band stretching
+    const _bandUp = new THREE.Vector3(0, 1, 0);
+    const _bandDir = new THREE.Vector3();
+    const _bandMid = new THREE.Vector3();
+    const _bandHandleAxis = new THREE.Vector3();
+    const _bandQuat = new THREE.Quaternion();
+
+    const positionStrand = (strandMesh, handleMesh, anchorVec, handVec) => {
+      _bandDir.subVectors(handVec, anchorVec);
+      const len = _bandDir.length();
+      if (len > 1e-4) {
+        _bandMid.addVectors(anchorVec, handVec).multiplyScalar(0.5);
+        strandMesh.position.copy(_bandMid);
+        _bandDir.multiplyScalar(1 / len);
+        _bandQuat.setFromUnitVectors(_bandUp, _bandDir);
+        strandMesh.quaternion.copy(_bandQuat);
+        strandMesh.scale.set(1, len, 1);
+        strandMesh.visible = true;
+
+        handleMesh.position.copy(handVec);
+        // Align handle cleanly orthogonal to band tension in vertical grip plane
+        _bandHandleAxis.set(0, 1, 0).addScaledVector(_bandDir, -_bandDir.y);
+        if (_bandHandleAxis.lengthSq() < 1e-4) {
+          _bandHandleAxis.set(1, 0, 0);
+        } else {
+          _bandHandleAxis.normalize();
+        }
+        _bandQuat.setFromUnitVectors(_bandUp, _bandHandleAxis);
+        handleMesh.quaternion.copy(_bandQuat);
+        handleMesh.visible = true;
+      } else {
+        strandMesh.visible = false;
+        handleMesh.visible = false;
+      }
+    };
+
+    band.anchorMesh = anchorMesh;
+    band.leftStrand = leftStrand;
+    band.rightStrand = rightStrand;
+    band.leftHandle = leftHandle;
+    band.rightHandle = rightHandle;
+
+    band.updateStrands = (anchorWorldVec3, leftHandWorldVec3, rightHandWorldVec3) => {
+      anchorMesh.position.copy(anchorWorldVec3);
+      positionStrand(leftStrand, leftHandle, anchorWorldVec3, leftHandWorldVec3);
+      positionStrand(rightStrand, rightHandle, anchorWorldVec3, rightHandWorldVec3);
+    };
+
+    band.visible = false;
+    this.scene.add(band);
+    this.props.band = band;
   }
 
   _createDumbbellMesh() {
@@ -2397,6 +2512,7 @@ export class AnatomicalViewer {
     this.propPadMat.color.setHex(p.propPad);
     this.propRubberTreadMat.color.setHex(p.propPad);
     this.propWoodMat.color.setHex(p.propWood);
+    this.propBandMat.color.setHex(p.propBand);
     this.matExerciseMat.color.setHex(p.matColor);
 
     this.wallMat.color.setHex(p.wallColor);
@@ -2562,6 +2678,12 @@ export class AnatomicalViewer {
         p.lowStep.rotation.set(0, 0, 0);
         p.lowStep.scale.set(1, 1, 1);
       }
+      if (p.band) {
+        p.band.visible = false;
+        p.band.position.set(0, 0, 0);
+        p.band.rotation.set(0, 0, 0);
+        p.band.scale.set(1, 1, 1);
+      }
     }
 
     if (this.rig) {
@@ -2577,7 +2699,9 @@ export class AnatomicalViewer {
 
   _applySmartHandPoseFallbacks() {
     const p = this.props;
-    const barGripActive = Boolean(p.pullupBar?.visible || p.lowBar?.visible || p.dipBars?.visible);
+    const barGripActive = Boolean(
+      p.pullupBar?.visible || p.lowBar?.visible || p.dipBars?.visible || p.band?.visible
+    );
 
     if (!this._handPoseSetThisFrame.left) {
       if (barGripActive || p.leftDumbbell?.visible) {

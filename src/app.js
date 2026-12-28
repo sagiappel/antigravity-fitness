@@ -5,12 +5,15 @@ import {
   REST_PRESETS,
   WORKOUT_DAYS,
   getAdjustedDayExercises,
-} from './data/workouts.js?v=5';
+  getDayWarmup,
+} from './data/workouts.js?v=8';
 import { renderMuscleThumbnailSVG } from './components/MuscleMiniMap.js';
-import { AnatomicalViewer } from './three/AnatomicalScene.js?v=5';
+import { AnatomicalViewer } from './three/AnatomicalScene.js?v=8';
 import { soundEngine } from './utils/audio.js';
 import {
+  addCloudWaterSip,
   deleteWorkoutFromCloud,
+  forceTwoWaySync,
   getCurrentCloudUser,
   getSyncDiagnostics,
   initFirebaseSync,
@@ -18,7 +21,7 @@ import {
   pushWorkoutToCloud,
   signInWithGoogle,
   signOutCloud,
-} from './utils/firebaseSync.js?v=7';
+} from './utils/firebaseSync.js?v=8';
 import {
   buildFullExportReport,
   clearActiveSession,
@@ -34,7 +37,7 @@ import {
   saveState,
   setExerciseOverloadStage,
   setExerciseRestSec,
-} from './utils/storage.js?v=7';
+} from './utils/storage.js?v=8';
 
 const CIRCUMFERENCE = 2 * Math.PI * 27; // r=27 in compact dock SVG
 const BIG_CIRCUMFERENCE = 2 * Math.PI * 78; // r=78 in big timer overlay SVG
@@ -42,6 +45,7 @@ const BIG_CIRCUMFERENCE = 2 * Math.PI * 78; // r=78 in big timer overlay SVG
 const appState = {
   persisted: loadState(),
   selectedDayId: 'push',
+  selectedLocations: { push: 'home', pull: 'park', legs: 'home', fullbody: 'park' },
   activeExercises: [],
   activeExIndex: 0,
   activeSetNum: 1,
@@ -187,13 +191,22 @@ function updateHydrationDisplays() {
   if (ac) ac.textContent = String(count);
 }
 
-function handleSip() {
+async function handleSip() {
   soundEngine.tap();
   const count = incrementSip(appState.persisted);
-  syncStateNow();
   updateHydrationDisplays();
   $('btn-active-water')?.classList.remove('is-reminding');
   showToast(`💧 נרשם שלוק מים (${count} היום)`);
+
+  // Atomic Firestore transaction so Phone + PC truly SUM (0 never overwrites 5!)
+  if (getCurrentCloudUser() && appState.persisted.sipsToday?.date) {
+    const cloudCount = await addCloudWaterSip(appState.persisted.sipsToday.date, 1);
+    if (typeof cloudCount === 'number' && cloudCount > appState.persisted.sipsToday.count) {
+      appState.persisted.sipsToday.count = cloudCount;
+      saveState(appState.persisted, false);
+      updateHydrationDisplays();
+    }
+  }
 }
 
 function renderDayTabs() {
@@ -226,6 +239,22 @@ function renderDayModes() {
 
 function getSelectedDay() {
   return WORKOUT_DAYS.find((d) => d.id === appState.selectedDayId) || WORKOUT_DAYS[0];
+}
+
+function getSelectedLocation() {
+  const day = getSelectedDay();
+  return appState.selectedLocations[day.id] || day.defaultLocation || 'home';
+}
+
+function renderLocationSwitcher() {
+  const loc = getSelectedLocation();
+  const seg = $('location-segmented');
+  if (!seg) return;
+  seg.querySelectorAll('.loc-btn').forEach((btn) => {
+    const active = btn.dataset.loc === loc;
+    btn.classList.toggle('is-active', active);
+    btn.setAttribute('aria-checked', String(active));
+  });
 }
 
 function countLoggedSets(setLogs = {}) {
@@ -265,20 +294,24 @@ function renderResumeBanner() {
 
 function renderOverview() {
   renderResumeBanner();
+  renderLocationSwitcher();
   const day = getSelectedDay();
+  const loc = getSelectedLocation();
+  const locLabelHe = loc === 'park' ? 'גינה 🌳' : 'בית 🏠';
   const modeId = appState.persisted.dayMode;
   const modeObj = DAY_MODES.find((m) => m.id === modeId) || DAY_MODES[0];
   const exercises = getAdjustedDayExercises(
     day.id,
     modeId,
-    appState.persisted.overloadProgress
+    appState.persisted.overloadProgress,
+    loc
   );
 
   $('day-title').textContent = day.titleHe;
-  $('day-location-pill').textContent = day.location;
+  $('day-location-pill').textContent = locLabelHe;
   $('day-duration-pill').textContent = day.durationEst;
   $('day-count-pill').textContent = `${exercises.length} תרגילים`;
-  $('cta-workout-sub').textContent = day.shortLabel;
+  $('cta-workout-sub').textContent = `${day.shortLabel} · ${loc === 'park' ? 'גינה' : 'בית'}`;
   $('prep-fuel-text').textContent = ATHLETE_PROFILE.preWorkoutFuel;
 
   const noticeEl = $('day-mode-notice');
@@ -289,10 +322,11 @@ function renderOverview() {
     noticeEl.classList.add('is-hidden');
   }
 
-  $('warmup-list').innerHTML = day.warmup.map((w) => `<li>${w}</li>`).join('');
+  $('warmup-list').innerHTML = getDayWarmup(day.id, loc).map((w) => `<li>${w}</li>`).join('');
 
   const listEl = $('exercise-list');
   const tierGroups = [
+    { tier: 0, title: '⚡ בלוק Power & Elasticity (6–8 דק׳ · לפני הכוח, מערכת עצבים רעננה)' },
     { tier: 1, title: 'שכבה 1 — תרגילי העוגן (שוברים שיאים)' },
     { tier: 2, title: 'שכבה 2 — תמיכה, איזון ובריאות' },
     { tier: 3, title: 'פינישר בטן וליבה (3 תרגילים ברצף × 3 סבבים) + שחרור' },
@@ -327,11 +361,14 @@ function renderOverview() {
         ? `<span class="stage-badge-mini" style="background:var(--accent-primary-soft);color:var(--accent-primary)">סבב בטן ${ex.circuitPos || ''}/3 · ×${ex.sets}</span>`
         : '';
 
+      const powerBadge = ex.tier === 0 ? `<span class="power-badge-mini">⚡ Power / Plyo</span>` : '';
+
       html += `
         <button type="button" class="exercise-card" data-ex-index="${idx}">
           <div class="ex-thumb-wrap" aria-hidden="true">${svg}</div>
           <div class="ex-card-main">
             <div class="ex-card-top">
+              ${powerBadge}
               ${ex.anchorNum ? `<span class="anchor-badge">עוגן #${ex.anchorLabel || ex.anchorNum}</span>` : ''}
               ${circuitBadge}
               ${stageBadge}
@@ -361,9 +398,10 @@ function renderOverview() {
 /* ==================== PRE-WORKOUT WARMUP MODAL ==================== */
 function openWarmupModal() {
   const day = getSelectedDay();
-  $('warmup-modal-title').textContent = `חימום ומוביליטי · ${day.shortLabel}`;
+  const loc = getSelectedLocation();
+  $('warmup-modal-title').textContent = `חימום ומוביליטי · ${day.shortLabel} (${loc === 'park' ? 'גינה' : 'בית'})`;
   $('warmup-modal-fuel').textContent = `💧 ${ATHLETE_PROFILE.preWorkoutFuel}`;
-  $('warmup-modal-checklist').innerHTML = day.warmup
+  $('warmup-modal-checklist').innerHTML = getDayWarmup(day.id, loc)
     .map(
       (item, i) => `
         <button type="button" class="warmup-check-item" data-warmup-idx="${i}">
@@ -384,10 +422,12 @@ function openActiveWorkout(startIndex = 0, resumeSession = null) {
     renderDayTabs();
   }
   const day = getSelectedDay();
+  const loc = getSelectedLocation();
   appState.activeExercises = getAdjustedDayExercises(
     day.id,
     resumeSession?.modeId || appState.persisted.dayMode,
-    appState.persisted.overloadProgress
+    appState.persisted.overloadProgress,
+    loc
   );
   if (!appState.activeExercises.length) {
     showToast('אין תרגילים זמינים במצב זה');
@@ -437,7 +477,8 @@ function refreshCurrentActiveExercises() {
   appState.activeExercises = getAdjustedDayExercises(
     day.id,
     appState.persisted.dayMode,
-    appState.persisted.overloadProgress
+    appState.persisted.overloadProgress,
+    getSelectedLocation()
   );
   if (prevId) {
     const foundIdx = appState.activeExercises.findIndex((e) => e.id === prevId);
@@ -1108,12 +1149,10 @@ function bindEvents() {
 
   $('btn-cloud-force-sync').addEventListener('click', async () => {
     soundEngine.tap();
-    syncStateNow(true);
-    for (const w of (appState.persisted.history || []).slice(0, 20)) {
-      if (w?.id) await pushWorkoutToCloud(w);
-    }
+    showToast('🔄 מסנכרן וממזג עם הענן...');
+    await forceTwoWaySync();
     $('modal-cloud').classList.add('is-hidden');
-    showToast('☁ סונכרן בהצלחה לענן!');
+    showToast('☁ סונכרן ומוזג בהצלחה בין המכשירים!');
   });
 
   $('btn-cloud-signout').addEventListener('click', async () => {
@@ -1144,6 +1183,16 @@ function bindEvents() {
     appState.selectedDayId = btn.dataset.dayId;
     renderDayTabs();
     renderOverview();
+  });
+
+  $('location-segmented').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-loc]');
+    if (!btn) return;
+    soundEngine.tap();
+    const day = getSelectedDay();
+    appState.selectedLocations[day.id] = btn.dataset.loc;
+    renderOverview();
+    showToast(btn.dataset.loc === 'park' ? '🌳 הותאם לאימון בגינת כושר' : '🏠 הותאם לאימון בבית (כולל גומייה ומשקולות)');
   });
 
   $('day-mode-bar').addEventListener('click', (e) => {

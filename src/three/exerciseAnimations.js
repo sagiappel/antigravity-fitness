@@ -17,6 +17,9 @@ const _mat4 = new THREE.Matrix4();
 const _invParentMat = new THREE.Matrix4();
 const _quat = new THREE.Quaternion();
 const _qParent = new THREE.Quaternion();
+const _bandAnchor = new THREE.Vector3();
+const _bandL = new THREE.Vector3();
+const _bandR = new THREE.Vector3();
 
 // Segment lengths matching AnatomicalScene.js rig construction
 export const RIG_DIMS = {
@@ -118,6 +121,9 @@ export function resetRigAndProps(rig, props) {
       props.lowStep.position.set(0, 0, 0);
       props.lowStep.rotation.set(0, 0, 0);
       props.lowStep.scale.set(1, 1, 1);
+    }
+    if (props.band) {
+      props.band.visible = false;
     }
     if (props.leftDumbbell) {
       props.leftDumbbell.visible = false;
@@ -1647,6 +1653,944 @@ export const EXERCISE_ANIMATIONS = {
       rig.leftElbow.rotation.set(-0.10, 0, 0);
       rig.rightElbow.rotation.set(-0.10, 0, 0);
       setHand(rig, 'both', 'open');
+    },
+  },
+
+  /* =========================================================================
+     24. EXPLOSIVE PLYOMETRIC PUSH-UP (Controlled eccentric -> explosive push
+         -> 9.5cm parabolic hand liftoff -> soft bent-elbow catch & absorb!)
+     ========================================================================= */
+  explosive_pushup: {
+    order: 'down-first',
+    camera: { pos: [2.45, 0.88, 1.72], target: [0.0, 0.36, 0.08] },
+    animate(rig, props, t, phaseInfo) {
+      const T = 2.10;
+      const u = (phaseInfo.elapsed % T) / T;
+
+      props.mat.visible = true;
+      props.mat.position.set(0, 0.008, 0.05);
+
+      // Piecewise ballistic cycle pivoting rigidly around metatarsals on mat (ankleY = 0.125, ankleZ = -0.85)
+      let bodyPitch = 1.234;
+      let handLift = 0.0;
+      let depth = 0.0; // 0 = top lockout, 1 = bottom stretch
+      let airborne = false;
+      let flightPar = 0.0;
+      let punchAmt = 0.0;
+
+      if (u < 0.36) {
+        // 1. Controlled eccentric descent (lockout -> chest ~9cm off mat)
+        const e = smoothstep(u / 0.36);
+        bodyPitch = lerp(1.234, 1.504, e);
+        depth = e;
+      } else if (u < 0.42) {
+        // 2. Tight elastic stretch reversal at bottom
+        bodyPitch = 1.504;
+        depth = 1.0;
+      } else if (u < 0.56) {
+        // 3. Explosive concentric push-off (cubic acceleration)
+        const a = (u - 0.42) / 0.14;
+        const c = Math.pow(a, 1.8);
+        bodyPitch = lerp(1.504, 1.212, c);
+        depth = 1.0 - c;
+        punchAmt = smoothstep((a - 0.55) / 0.45);
+      } else if (u < 0.70) {
+        // 4. True parabolic airborne flight (9.5cm clean hand liftoff!)
+        const f = (u - 0.56) / 0.14;
+        flightPar = 4 * f * (1 - f);
+        bodyPitch = 1.212 - 0.044 * flightPar; // Peaks at 1.168 rad
+        handLift = 0.095 * flightPar;
+        airborne = f > 0.06 && f < 0.94;
+        punchAmt = flightPar;
+      } else if (u < 0.82) {
+        // 5. Soft bent-elbow landing catch & eccentric absorption (zero jarring lock!)
+        const a = smoothstep((u - 0.70) / 0.12);
+        bodyPitch = lerp(1.212, 1.363, a);
+        depth = lerp(0.0, 0.48, a);
+      } else {
+        // 6. Smooth press back to tall plank lockout
+        const a = smoothstep((u - 0.82) / 0.18);
+        bodyPitch = lerp(1.363, 1.234, a);
+        depth = lerp(0.48, 0.0, a);
+      }
+
+      const ankleZ = -0.85;
+      const ankleY = 0.125;
+      const pelvisDist = 0.87;
+
+      rig.pelvis.position.set(
+        0,
+        ankleY + pelvisDist * Math.cos(bodyPitch),
+        ankleZ + pelvisDist * Math.sin(bodyPitch)
+      );
+      rig.pelvis.rotation.set(bodyPitch, 0, 0);
+
+      // Rock-solid hollow plank core (zero worming / lumbar sag)
+      rig.spineLower.rotation.set(-0.03, 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.03, -0.04, depth), 0, 0);
+      rig.neck.rotation.set(-0.24, 0, 0);
+
+      // Scapular rhythm: protracted lockout -> retracted bottom -> active serratus punch at takeoff
+      const scapOut = lerp(0.008, -0.014, depth) + 0.004 * punchAmt;
+      const scapUp = lerp(-0.010, -0.016, depth);
+      const scapFwd = lerp(0.020, -0.024, depth) + 0.008 * punchAmt;
+      setScapula(rig, scapOut, scapUp, scapFwd);
+
+      // Straight locked legs anchored firmly on bent toes throughout flight
+      rig.leftHip.rotation.set(0.02, 0, 0.03);
+      rig.rightHip.rotation.set(0.02, 0, -0.03);
+      rig.leftKnee.rotation.set(0.04, 0, 0);
+      rig.rightKnee.rotation.set(0.04, 0, 0);
+      rig.leftFoot.rotation.set(lerp(0.30, 0.06, depth), 0, 0);
+      rig.rightFoot.rotation.set(lerp(0.30, 0.06, depth), 0, 0);
+      setToes(rig, -0.90, -0.90);
+
+      // Hands lift 9.5cm cleanly off mat at apex while elbows maintain strict 45° arrow tuck
+      const handX = 0.27;
+      const handY = 0.038 + handLift;
+      const handZ = 0.47 - 0.015 * flightPar;
+      const poleY = lerp(0.68, 0.56, depth) + 0.08 * flightPar;
+
+      _tL.set(handX, handY, handZ);
+      _tR.set(-handX, handY, handZ);
+      _pL.set(handX + 0.34, poleY, -0.04);
+      _pR.set(-handX - 0.34, poleY, -0.04);
+
+      solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+
+      if (airborne) {
+        alignHandFlatOnFloor(rig.leftHand, 1, 0.16, 0.987);
+        alignHandFlatOnFloor(rig.rightHand, -1, -0.16, 0.987);
+        // Subtle natural palmar wrist droop at flight apex before snapping flat for catch
+        rig.leftHand.rotateZ(-0.22 * flightPar);
+        rig.rightHand.rotateZ(0.22 * flightPar);
+        setHand(rig, 'both', 'open');
+      } else {
+        alignHandFlatOnFloor(rig.leftHand, 1, 0.16, 0.987);
+        alignHandFlatOnFloor(rig.rightHand, -1, -0.16, 0.987);
+        setHand(rig, 'both', 'flat');
+      }
+    },
+  },
+
+  /* =========================================================================
+     25. DEEP-TIER SPLIT OSCILLATIONS (Plus Plyos: full flat front foot,
+         continuous 1.39 Hz elastic 12cm pulses in deep 98°-117° split range,
+         0° knee valgus, rear knee clearing floor by ~14.5cm!)
+     ========================================================================= */
+  deep_split_oscillation: {
+    order: 'down-first',
+    camera: { pos: [2.15, 1.08, 1.92], target: [0.0, 0.72, 0.02] },
+    animate(rig, props, t, phaseInfo) {
+      const T = 0.72;
+      const u = (phaseInfo.elapsed % T) / T;
+      // Snappy elastic turnaround spring pulse staying inside loaded lower split range
+      const sRaw = 0.5 - 0.5 * Math.cos(u * Math.PI * 2);
+      const s = Math.pow(sRaw, 0.88); // 0 = upper pulse, 1 = deep elastic bottom
+
+      // Tall stacked ribcage over level pelvis (12cm continuous spring amplitude)
+      rig.pelvis.position.set(0, lerp(0.670, 0.550, s), lerp(0.02, 0.00, s));
+      rig.pelvis.rotation.set(lerp(0.09, 0.14, s), 0, 0);
+      rig.spineLower.rotation.set(0.02, 0, 0);
+      rig.spineUpper.rotation.set(0.00, 0, 0);
+      rig.neck.rotation.set(-0.06, 0, 0);
+      setScapula(rig, -0.006, -0.012, -0.008);
+
+      // Front LEFT foot planted 100% FLAT (full-foot Deep-Tier loading!), 0° knee valgus
+      _tL.set(0.13, RIG_DIMS.FOOT_HEIGHT, 0.44);
+      _pL.set(0.13, lerp(0.52, 0.44, s), 0.96);
+      solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
+      keepFootFlatWorld(rig.leftFoot, lerp(-0.16, -0.28, s));
+
+      // Rear RIGHT foot anchored high on ball of foot; rear knee hovers ~14.5cm cleanly above floor
+      _tR.set(-0.13, 0.145, -0.44);
+      _pR.set(-0.13, lerp(0.36, 0.20, s), 0.20);
+      solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
+      rig.rightFoot.rotation.set(lerp(0.66, 0.78, s), 0, 0);
+      setToes(rig, 0.0, -0.82);
+
+      // Reciprocal athletic guard arms (opposite right arm forward)
+      rig.leftShoulder.rotation.order = 'XZY';
+      rig.rightShoulder.rotation.order = 'XZY';
+      rig.rightShoulder.rotation.set(lerp(-0.56, -0.68, s), 0, -0.14);
+      rig.leftShoulder.rotation.set(lerp(0.28, 0.38, s), 0, 0.14);
+      rig.leftElbow.rotation.set(-1.48, 0, 0);
+      rig.rightElbow.rotation.set(-1.48, 0, 0);
+      setHand(rig, 'both', 'open');
+    },
+  },
+
+  /* =========================================================================
+     26. LIGHT-TIER POGO JUMPS (2.38 Hz rapid stiff-ankle tendon recoil,
+         GCT < 200ms, 5.5cm parabolic air gap, active dorsiflexion in flight!)
+     ========================================================================= */
+  pogo_jumps: {
+    order: 'up-first',
+    camera: { pos: [2.32, 1.12, 2.38], target: [0.0, 0.90, 0.0] },
+    animate(rig, props, t, phaseInfo) {
+      const T = 0.42;
+      const u = (phaseInfo.elapsed % T) / T;
+
+      let pelvisY = 0.916;
+      let ankleY = 0.088;
+      let footRx = 0.16;
+      let toesRx = -0.18;
+      let armPump = 0.0;
+
+      if (u < 0.23) {
+        // Stiff eccentric Achilles-soleus yield (heel hovers ~1.2cm off floor, never slaps flat!)
+        const a = smoothstep(u / 0.23);
+        pelvisY = lerp(0.916, 0.884, a);
+        ankleY = lerp(0.088, 0.072, a);
+        footRx = lerp(0.16, 0.06, a);
+        toesRx = lerp(-0.18, -0.10, a);
+        armPump = lerp(0.02, 0.06, a);
+      } else if (u < 0.46) {
+        // Explosive elastic plantarflexion recoil
+        const a = smoothstep((u - 0.23) / 0.23);
+        pelvisY = lerp(0.884, 0.936, a);
+        ankleY = lerp(0.072, 0.098, a);
+        footRx = lerp(0.06, 0.34, a);
+        toesRx = lerp(-0.10, -0.32, a);
+        armPump = lerp(0.06, -0.14, a);
+      } else {
+        // Parabolic airborne flight (5.5cm air clearance) + ACTIVE DORSIFLEXION at apex!
+        const f = (u - 0.46) / 0.54;
+        const par = 4 * f * (1 - f);
+        pelvisY = lerp(0.936, 0.916, f) + 0.055 * par;
+        ankleY = lerp(0.098, 0.088, f) + 0.055 * par;
+        if (f < 0.5) {
+          const d = smoothstep(f / 0.5);
+          footRx = lerp(0.34, -0.22, d); // Active dorsiflexion (toes pull UP toward shins!)
+          toesRx = lerp(-0.32, -0.06, d);
+        } else {
+          const d = smoothstep((f - 0.5) / 0.5);
+          footRx = lerp(-0.22, 0.16, d); // Pre-tension forefoot for stiff strike
+          toesRx = lerp(-0.06, -0.18, d);
+        }
+        armPump = lerp(-0.14, 0.02, f);
+      }
+
+      // Tall vertical plumb line (zero hip hinge or torso collapse)
+      rig.pelvis.position.set(0, pelvisY, 0);
+      rig.pelvis.rotation.set(0.02, 0, 0);
+      rig.spineLower.rotation.set(0, 0, 0);
+      rig.spineUpper.rotation.set(0, 0, 0);
+      rig.neck.rotation.set(0, 0, 0);
+      setScapula(rig, -0.006, -0.014, -0.008);
+
+      // Tall athletic knees (~158°-172° included, never donkey-kicking)
+      const poleY = 0.48 + (pelvisY - 0.916) * 0.8;
+      _tL.set(0.11, ankleY, 0.0);
+      _tR.set(-0.11, ankleY, 0.0);
+      _pL.set(0.11, poleY, 0.68);
+      _pR.set(-0.11, poleY, 0.68);
+      solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
+      solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
+
+      rig.leftFoot.rotation.set(footRx, 0, 0);
+      rig.rightFoot.rotation.set(footRx, 0, 0);
+      setToes(rig, toesRx, toesRx);
+
+      // Elbows bent strictly 90° beside ribs with tight rhythmic micro-pump
+      rig.leftShoulder.rotation.order = 'XZY';
+      rig.rightShoulder.rotation.order = 'XZY';
+      rig.leftShoulder.rotation.set(armPump, 0, 0.14);
+      rig.rightShoulder.rotation.set(armPump, 0, -0.14);
+      rig.leftElbow.rotation.set(-1.57, 0, 0);
+      rig.rightElbow.rotation.set(-1.57, 0, 0);
+      setHand(rig, 'both', 'open');
+    },
+  },
+
+  /* =========================================================================
+     27. STEP-IN TOE TAPS (1.85 Hz alternating stiff-ankle forefoot rebound
+         taps, 0° knee valgus, level pelvis, reciprocal runner arm pump!)
+     ========================================================================= */
+  step_in_toe_tap: {
+    order: 'up-first',
+    camera: { pos: [1.85, 1.05, 2.38], target: [0.0, 0.84, 0.04] },
+    animate(rig, props, t, phaseInfo) {
+      const T_half = 0.54;
+      const T_full = T_half * 2;
+      const cyc = phaseInfo.elapsed % T_full;
+      const leftActive = cyc < T_half;
+      const s = (cyc % T_half) / T_half;
+      const sign = leftActive ? 1 : -1;
+
+      // Seamless boundary-matched alternating trajectories (Active at s=1 === Opposite at s=0)
+      let actY, actZ, actFoot, actToes;
+      let oppY, oppZ, oppFoot, oppToes;
+      let pelvisY, pelvisX, pelvisRx;
+      let actArmRx, oppArmRx;
+
+      if (s < 0.36) {
+        // 1. Crisp step-in downward strike onto stiff forefoot (hot-stove bounce!)
+        const a = smoothstep(s / 0.36);
+        actY = lerp(0.23, 0.078, a);
+        actZ = lerp(0.16, 0.09, a);
+        actFoot = lerp(-0.24, 0.18, a);
+        actToes = lerp(0.0, -0.22, a);
+
+        oppY = lerp(0.084, 0.135, a);
+        oppZ = lerp(-0.02, -0.04, a);
+        oppFoot = lerp(0.16, 0.10, a);
+        oppToes = lerp(-0.18, -0.06, a);
+
+        pelvisY = lerp(0.918, 0.897, a);
+        pelvisX = lerp(-0.02, 0.015, a) * sign;
+        pelvisRx = lerp(0.06, 0.07, a);
+        actArmRx = lerp(0.34, -0.10, a);
+        oppArmRx = lerp(-0.46, 0.10, a);
+      } else if (s < 0.66) {
+        // 2. Elastic forefoot rebound pop back up into active dorsiflexion
+        const a = smoothstep((s - 0.36) / 0.30);
+        actY = lerp(0.078, 0.21, a);
+        actZ = lerp(0.09, 0.12, a);
+        actFoot = lerp(0.18, -0.24, a);
+        actToes = lerp(-0.22, 0.0, a);
+
+        oppY = lerp(0.135, 0.084, a);
+        oppZ = lerp(-0.04, -0.01, a);
+        oppFoot = lerp(0.10, 0.16, a);
+        oppToes = lerp(-0.06, -0.18, a);
+
+        pelvisY = lerp(0.897, 0.932, a);
+        pelvisX = lerp(0.015, 0.02, a) * sign;
+        pelvisRx = lerp(0.07, 0.05, a);
+        actArmRx = lerp(-0.10, 0.28, a);
+        oppArmRx = lerp(0.10, -0.38, a);
+      } else {
+        // 3. Smooth side exchange (Active settles into stance, Opposite lifts to hover!)
+        const a = smoothstep((s - 0.66) / 0.34);
+        actY = lerp(0.21, 0.084, a);
+        actZ = lerp(0.12, -0.02, a);
+        actFoot = lerp(-0.24, 0.16, a);
+        actToes = lerp(0.0, -0.18, a);
+
+        oppY = lerp(0.084, 0.23, a);
+        oppZ = lerp(-0.01, 0.16, a);
+        oppFoot = lerp(0.16, -0.24, a);
+        oppToes = lerp(-0.18, 0.0, a);
+
+        pelvisY = lerp(0.932, 0.918, a);
+        pelvisX = 0.02 * sign; // Matches -0.02 * (-sign) on next half-cycle!
+        pelvisRx = lerp(0.05, 0.06, a);
+        actArmRx = lerp(0.28, -0.46, a);
+        oppArmRx = lerp(-0.38, 0.34, a);
+      }
+
+      // Upright athletic posture, strictly 0° pelvic drop
+      rig.pelvis.position.set(pelvisX, pelvisY, 0.01);
+      rig.pelvis.rotation.set(pelvisRx, 0, 0);
+      rig.spineLower.rotation.set(0, 0, 0);
+      rig.spineUpper.rotation.set(0, 0, 0);
+      rig.neck.rotation.set(-0.03, 0, 0);
+      setScapula(rig, -0.006, -0.012, -0.008);
+
+      const lY = leftActive ? actY : oppY;
+      const lZ = leftActive ? actZ : oppZ;
+      const rY = leftActive ? oppY : actY;
+      const rZ = leftActive ? oppZ : actZ;
+
+      // Knee poles locked strictly at x = ±0.11 (0° valgus!)
+      _tL.set(0.11, lY, lZ);
+      _tR.set(-0.11, rY, rZ);
+      _pL.set(0.11, 0.50 + lY * 0.25, 0.72);
+      _pR.set(-0.11, 0.50 + rY * 0.25, 0.72);
+      solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
+      solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
+
+      rig.leftFoot.rotation.set(leftActive ? actFoot : oppFoot, 0, 0);
+      rig.rightFoot.rotation.set(leftActive ? oppFoot : actFoot, 0, 0);
+      setToes(rig, leftActive ? actToes : oppToes, leftActive ? oppToes : actToes);
+
+      // Coordinated reciprocal sagittal runner arm swing
+      rig.leftShoulder.rotation.order = 'XZY';
+      rig.rightShoulder.rotation.order = 'XZY';
+      rig.leftShoulder.rotation.set(leftActive ? actArmRx : oppArmRx, 0, 0.14);
+      rig.rightShoulder.rotation.set(leftActive ? oppArmRx : actArmRx, 0, -0.14);
+      rig.leftElbow.rotation.set(-1.54, 0, 0);
+      rig.rightElbow.rotation.set(-1.54, 0, 0);
+      setHand(rig, 'both', 'open');
+    },
+  },
+
+  /* =========================================================================
+     28. RHYTHMIC A-SKIPS (In-place double-contact elastic skip hop on stance
+         forefoot synced with crisp 80° knee drive, 90° vertical shin, 15°
+         dorsiflexion, and cheek-to-hip reciprocal arm drive!)
+     ========================================================================= */
+  rhythmic_skips: {
+    order: 'up-first',
+    camera: { pos: [2.25, 1.08, 1.85], target: [0.0, 0.90, 0.0] },
+    animate(rig, props, t, phaseInfo) {
+      const T_half = 0.68;
+      const T_full = T_half * 2;
+      const cyc = phaseInfo.elapsed % T_full;
+      const leftSwing = cyc < T_half;
+      const s = (cyc % T_half) / T_half;
+
+      let pelvisY = 0.916;
+      let pelvisRx = 0.05;
+      // Stance leg world ankle + foot pitch
+      let stY = 0.085;
+      let stZ = 0.00;
+      let stFoot = 0.18;
+      let stToes = -0.22;
+      // Swing leg world ankle (computed seamlessly from sprint A-pose angles -> ground strike!)
+      let swY = 0.145;
+      let swZ = -0.03;
+      let swFoot = -0.20;
+      let swToes = -0.04;
+      let swArmRx = 0.0;
+      let stArmRx = 0.0;
+
+      // Exact ankle target for textbook 80° hip flex (-1.40) + 90° vertical shin (+1.57) at pelvisY = 0.968:
+      // knee = (0.948 - 0.073, +0.424) = (0.875, +0.424); ankle = (0.455, +0.353)
+      const peakSwY = 0.455;
+      const peakSwZ = 0.355;
+
+      if (s < 0.26) {
+        // 1. Contact 1: Stance load & swing knee drive initiation
+        const a = smoothstep(s / 0.26);
+        pelvisY = 0.916 - 0.021 * Math.sin(a * Math.PI);
+        stY = 0.085;
+        stZ = 0.00;
+        stFoot = lerp(0.16, 0.20, a);
+        stToes = -0.22;
+
+        swY = lerp(0.145, 0.32, a);
+        swZ = lerp(-0.03, 0.22, a);
+        swFoot = lerp(0.12, -0.24, a);
+        swToes = -0.05;
+
+        swArmRx = lerp(-0.28, 0.32, a);
+        stArmRx = lerp(0.28, -0.38, a);
+      } else if (s < 0.56) {
+        // 2. SIGNATURE DOUBLE-CONTACT SKIP HOP (4.8cm airborne!) + Peak 80° A-Knee Drive!
+        const f = (s - 0.26) / 0.30;
+        const par = 4 * f * (1 - f);
+        pelvisY = 0.916 + 0.052 * par; // Peaks at 0.968m!
+        pelvisRx = 0.05 - 0.01 * par; // Zero backward lean!
+
+        stY = 0.085 + 0.048 * par; // Stance forefoot visibly lifts 4.8cm off floor!
+        stZ = -0.02 * par;
+        stFoot = lerp(0.22, -0.14, par);
+        stToes = lerp(-0.22, 0.0, par);
+
+        if (f < 0.5) {
+          const a = smoothstep(f / 0.5);
+          swY = lerp(0.32, peakSwY, a);
+          swZ = lerp(0.22, peakSwZ, a);
+          swArmRx = lerp(0.32, 0.58, a);
+          stArmRx = lerp(-0.38, -0.68, a);
+        } else {
+          const a = smoothstep((f - 0.5) / 0.5);
+          swY = lerp(peakSwY, 0.36, a);
+          swZ = lerp(peakSwZ, 0.24, a);
+          swArmRx = lerp(0.58, 0.42, a);
+          stArmRx = lerp(-0.68, -0.48, a);
+        }
+        swFoot = -0.26; // Crisp 15° ankle dorsiflexion!
+        swToes = -0.05;
+      } else if (s < 0.78) {
+        // 3. Contact 2: Stance second touch + active swing claw-down toward midline
+        const a = smoothstep((s - 0.56) / 0.22);
+        pelvisY = 0.916 - 0.016 * Math.sin(a * Math.PI);
+        stY = 0.085;
+        stZ = 0.00;
+        stFoot = lerp(0.20, 0.24, a);
+        stToes = -0.22;
+
+        swY = lerp(0.36, 0.14, a);
+        swZ = lerp(0.24, 0.06, a);
+        swFoot = lerp(-0.26, -0.16, a);
+        swToes = -0.05;
+
+        swArmRx = lerp(0.42, 0.10, a);
+        stArmRx = lerp(-0.48, -0.10, a);
+      } else {
+        // 4. Crisp midline ground exchange (Swing strikes floor at 0.085, Stance pops off to 0.145!)
+        const a = smoothstep((s - 0.78) / 0.22);
+        pelvisY = 0.916;
+        stY = lerp(0.085, 0.145, a);
+        stZ = lerp(0.00, -0.03, a);
+        stFoot = lerp(0.24, 0.12, a);
+        stToes = lerp(-0.22, -0.05, a);
+
+        swY = lerp(0.14, 0.085, a);
+        swZ = lerp(0.06, 0.00, a);
+        swFoot = lerp(-0.16, 0.16, a);
+        swToes = lerp(-0.05, -0.22, a);
+
+        swArmRx = lerp(0.10, 0.28, a); // Swaps cleanly into stArmRx at s=0
+        stArmRx = lerp(-0.10, -0.28, a); // Swaps cleanly into swArmRx at s=0
+      }
+
+      // Tall stacked sprint posture
+      rig.pelvis.position.set(0, pelvisY, 0);
+      rig.pelvis.rotation.set(pelvisRx, 0, 0);
+      rig.spineLower.rotation.set(0, 0, 0);
+      rig.spineUpper.rotation.set(0, 0, 0);
+      rig.neck.rotation.set(-0.03, 0, 0);
+      setScapula(rig, -0.006, -0.012, -0.008);
+
+      const lY = leftSwing ? swY : stY;
+      const lZ = leftSwing ? swZ : stZ;
+      const rY = leftSwing ? stY : swY;
+      const rZ = leftSwing ? stZ : swZ;
+
+      _tL.set(0.11, lY, lZ);
+      _tR.set(-0.11, rY, rZ);
+      _pL.set(0.11, 0.56 + lY * 0.65, 0.85);
+      _pR.set(-0.11, 0.56 + rY * 0.65, 0.85);
+      solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
+      solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
+
+      rig.leftFoot.rotation.set(leftSwing ? swFoot : stFoot, 0, 0);
+      rig.rightFoot.rotation.set(leftSwing ? stFoot : swFoot, 0, 0);
+      setToes(rig, leftSwing ? swToes : stToes, leftSwing ? stToes : swToes);
+
+      // Reciprocal cheek-to-hip sprint arm drive
+      const lArm = leftSwing ? swArmRx : stArmRx;
+      const rArm = leftSwing ? stArmRx : swArmRx;
+      rig.leftShoulder.rotation.order = 'XZY';
+      rig.rightShoulder.rotation.order = 'XZY';
+      rig.leftShoulder.rotation.set(lArm, 0, 0.14);
+      rig.rightShoulder.rotation.set(rArm, 0, -0.14);
+      rig.leftElbow.rotation.set(lArm < 0 ? -1.52 : -1.32, 0, 0);
+      rig.rightElbow.rotation.set(rArm < 0 ? -1.52 : -1.32, 0, 0);
+      setHand(rig, 'both', 'open');
+    },
+  },
+
+  /* =========================================================================
+     29. EXPLOSIVE A-SWITCHES (Locked 87°/92° high-knee A-stance -> violent
+         mid-air parabolic scissor switch -> stiff punch-down & instant stick!)
+     ========================================================================= */
+  a_switches: {
+    order: 'up-first',
+    camera: { pos: [2.32, 1.08, 1.72], target: [0.0, 0.92, 0.0] },
+    animate(rig, props, t, phaseInfo) {
+      const T_half = 0.62;
+      const T_full = T_half * 2;
+      const cyc = phaseInfo.elapsed % T_full;
+      const leftStartsHigh = cyc < T_half;
+      const s = (cyc % T_half) / T_half;
+
+      let pelvisY = 0.920;
+      let pelvisRx = 0.03;
+
+      // Helper to apply direct locked A-pose FK on a leg (87° hip flex, 92° vertical shin, 15° DF)
+      const setLegFK = (isLeft, hipRx, kneeRx, footRx, toesRx) => {
+        const hip = isLeft ? rig.leftHip : rig.rightHip;
+        const knee = isLeft ? rig.leftKnee : rig.rightKnee;
+        const foot = isLeft ? rig.leftFoot : rig.rightFoot;
+        const toes = isLeft ? rig.leftToes : rig.rightToes;
+        hip.rotation.set(hipRx, 0, 0);
+        knee.rotation.set(kneeRx, 0, 0);
+        foot.rotation.set(footRx, 0, 0);
+        if (toes) toes.rotation.set(toesRx, 0, 0);
+      };
+
+      const setLegStanceIK = (isLeft, ankleY, footRx, toesRx) => {
+        const sx = isLeft ? 0.11 : -0.11;
+        _tL.set(sx, ankleY, 0.00);
+        _pL.set(sx, 0.50, 0.72);
+        solveTwoBoneLimb(
+          isLeft ? rig.leftHip : rig.rightHip,
+          isLeft ? rig.leftKnee : rig.rightKnee,
+          RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg'
+        );
+        (isLeft ? rig.leftFoot : rig.rightFoot).rotation.set(footRx, 0, 0);
+        const toes = isLeft ? rig.leftToes : rig.rightToes;
+        if (toes) toes.rotation.set(toesRx, 0, 0);
+      };
+
+      // Arm swing angles (starts with high-leg's arm BACK at hip, stance-leg's arm UP at cheek)
+      let highArmRx = 0.62;
+      let stArmRx = -0.72;
+
+      if (s < 0.40) {
+        // 1. Crisp zero-wobble locked A-stance hold
+        pelvisY = 0.920;
+      } else if (s < 0.46) {
+        // 2. Quick 1.5cm elastic pre-load impulse
+        const a = smoothstep((s - 0.40) / 0.06);
+        pelvisY = lerp(0.920, 0.905, a);
+      } else if (s < 0.74) {
+        // 3. EXPLOSIVE MID-AIR SCISSOR SWITCH (6.5cm parabolic lift — BOTH feet airborne!)
+        const f = (s - 0.46) / 0.28;
+        const par = 4 * f * (1 - f);
+        const sc = smoothstep(f);
+        pelvisY = lerp(0.905, 0.920, f) + 0.066 * par; // Peaks at 0.980m!
+        highArmRx = lerp(0.62, -0.72, sc);
+        stArmRx = lerp(-0.72, 0.62, sc);
+      } else if (s < 0.80) {
+        // 4a. Stiff punch-down ground contact (capped 2.4cm yield)
+        const a = smoothstep((s - 0.74) / 0.06);
+        pelvisY = lerp(0.920, 0.896, a);
+        pelvisRx = lerp(0.03, 0.04, a);
+        highArmRx = -0.72;
+        stArmRx = 0.62;
+      } else if (s < 0.90) {
+        // 4b. Instant stiff rebound back to locked stick freeze
+        const a = smoothstep((s - 0.80) / 0.10);
+        pelvisY = lerp(0.896, 0.920, a);
+        pelvisRx = lerp(0.04, 0.03, a);
+        highArmRx = -0.72;
+        stArmRx = 0.62;
+      } else {
+        // 4c. Dead-still stick freeze matching s=0 of next half-cycle!
+        pelvisY = 0.920;
+        highArmRx = -0.72;
+        stArmRx = 0.62;
+      }
+
+      // IRON RULE: Zero-lean tall vertical cylinder
+      rig.pelvis.position.set(0, pelvisY, 0);
+      rig.pelvis.rotation.set(pelvisRx, 0, 0);
+      rig.spineLower.rotation.set(0, 0, 0);
+      rig.spineUpper.rotation.set(0, 0, 0);
+      rig.neck.rotation.set(-0.02, 0, 0);
+      setScapula(rig, -0.006, -0.012, -0.008);
+
+      if (s < 0.46) {
+        setLegFK(leftStartsHigh, -1.52, 1.60, -0.26, -0.05);
+        setLegStanceIK(!leftStartsHigh, s < 0.40 ? 0.085 : lerp(0.085, 0.080, (s - 0.40) / 0.06), 0.16, -0.20);
+      } else if (s < 0.74) {
+        const f = (s - 0.46) / 0.28;
+        const sc = smoothstep(f);
+        // Simultaneous mid-air scissor crossing at f = 0.50!
+        const highLegHip = lerp(-1.52, -0.14, sc);
+        const highLegKnee = lerp(1.60, 0.30, sc);
+        const highLegFoot = lerp(-0.26, 0.20, smoothstep((f - 0.55) / 0.45));
+        const stLegHip = lerp(-0.14, -1.52, sc);
+        const stLegKnee = lerp(0.30, 1.60, sc);
+        const stLegFoot = lerp(0.16, -0.26, smoothstep(f / 0.45));
+
+        setLegFK(leftStartsHigh, highLegHip, highLegKnee, highLegFoot, -0.05);
+        setLegFK(!leftStartsHigh, stLegHip, stLegKnee, stLegFoot, -0.05);
+      } else {
+        // Swapped roles: former high leg punches & sticks on ground, former stance locks in A-pose!
+        const landAnkleY = s < 0.80 ? lerp(0.085, 0.080, (s - 0.74) / 0.06) : lerp(0.080, 0.085, Math.min(1, (s - 0.80) / 0.10));
+        const landFoot = s < 0.80 ? 0.20 : 0.16;
+        setLegStanceIK(leftStartsHigh, landAnkleY, landFoot, -0.20);
+        setLegFK(!leftStartsHigh, -1.52, 1.60, -0.26, -0.05);
+      }
+
+      // Reciprocal runner arms snapping cleanly across mid-air switch
+      const lArm = leftStartsHigh ? highArmRx : stArmRx;
+      const rArm = leftStartsHigh ? stArmRx : highArmRx;
+      rig.leftShoulder.rotation.order = 'XZY';
+      rig.rightShoulder.rotation.order = 'XZY';
+      rig.leftShoulder.rotation.set(lArm, 0, 0.14);
+      rig.rightShoulder.rotation.set(rArm, 0, -0.14);
+      rig.leftElbow.rotation.set(lArm < 0 ? -1.55 : -1.32, 0, 0);
+      rig.rightElbow.rotation.set(rArm < 0 ? -1.55 : -1.32, 0, 0);
+      setHand(rig, 'both', 'open');
+    },
+  },
+
+  /* =========================================================================
+     30. STANDING BROAD JUMP (Countermovement -> explosive triple extension ->
+         1.04m parabolic flight with 32cm apex -> soft balanced 108° stick
+         landing -> grounded 3-step walk-back reset!)
+     ========================================================================= */
+  broad_jump: {
+    order: 'up-first',
+    camera: { pos: [3.48, 1.28, 1.52], target: [0.0, 0.86, 0.0] },
+    animate(rig, props, t, phaseInfo) {
+      const T = 2.80;
+      const u = (phaseInfo.elapsed % T) / T;
+
+      let pelvisY = 0.915;
+      let pelvisZ = -0.52;
+      let pelvisRx = 0.04;
+      let shRxL = -0.05;
+      let shRxR = -0.05;
+      let elRx = -0.18;
+      let scapUp = -0.008;
+      let scapFwd = 0.0;
+
+      // Grounded IK mode vs Airborne FK mode
+      let useAirFK = false;
+      let fLZ = -0.52, fLY = RIG_DIMS.FOOT_HEIGHT, fRZ = -0.52, fRY = RIG_DIMS.FOOT_HEIGHT;
+      let footRxL = 0.0, footRxR = 0.0, toesRxL = 0.0, toesRxR = 0.0;
+      let airHip = 0, airKnee = 0, airFoot = 0;
+
+      if (u < 0.20) {
+        // 1. Athletic countermovement squat load + aggressive backward arm swing
+        const a = smoothstep(u / 0.20);
+        pelvisY = lerp(0.915, 0.680, a);
+        pelvisZ = lerp(-0.52, -0.60, a);
+        pelvisRx = lerp(0.04, 0.62, a);
+        shRxL = shRxR = lerp(-0.05, 1.15, a);
+        elRx = lerp(-0.18, -0.24, a);
+        footRxL = footRxR = lerp(0.0, -0.34, a);
+        scapFwd = lerp(0.0, -0.014, a);
+      } else if (u < 0.32) {
+        // 2. Explosive triple extension takeoff (hips/knees/ankles + overhead arm punch!)
+        const a = smoothstep((u - 0.20) / 0.12);
+        pelvisY = lerp(0.680, 0.955, a);
+        pelvisZ = lerp(-0.60, -0.44, a);
+        pelvisRx = lerp(0.62, 0.36, a);
+        fLY = fRY = lerp(RIG_DIMS.FOOT_HEIGHT, 0.115, a);
+        footRxL = footRxR = lerp(-0.34, 0.62, a);
+        toesRxL = toesRxR = lerp(0.0, -0.58, a);
+        shRxL = shRxR = lerp(1.15, -2.00, a);
+        elRx = lerp(-0.24, -0.42, a);
+        scapUp = lerp(-0.008, 0.018, a);
+      } else if (u < 0.52) {
+        // 3. True parabolic ballistic flight (1.04m leap, 32cm apex -> mid-air tuck -> landing prep!)
+        useAirFK = true;
+        const f = (u - 0.32) / 0.20;
+        const par = 4 * f * (1 - f);
+        pelvisZ = lerp(-0.44, 0.44, f);
+        pelvisY = lerp(0.955, 0.895, f) + 0.32 * par; // Peaks at 1.245m!
+        pelvisRx = lerp(0.36, 0.42, f) - 0.14 * par;
+
+        airHip = lerp(-0.08, -0.38, f) - 0.58 * par; // Mid-air tuck then sweep forward
+        airKnee = lerp(0.10, 0.48, f) + 0.95 * par; // ~70° tuck at apex -> opens for catch
+        airFoot = lerp(0.62, -0.18, smoothstep(f));
+
+        shRxL = shRxR = lerp(-2.00, -1.36, smoothstep(f));
+        elRx = lerp(-0.42, -0.22, f) - 0.16 * par;
+        scapUp = lerp(0.018, -0.008, f);
+        scapFwd = lerp(0.0, 0.010, f);
+      } else if (u < 0.60) {
+        // 4a. Soft symmetrical two-foot catch absorption into balanced 108° squat
+        const a = smoothstep((u - 0.52) / 0.08);
+        fLZ = fRZ = 0.52;
+        pelvisY = lerp(0.895, 0.640, a);
+        pelvisZ = lerp(0.44, 0.42, a);
+        pelvisRx = lerp(0.42, 0.52, a);
+        footRxL = footRxR = lerp(-0.18, -0.32, a);
+        shRxL = shRxR = -1.36;
+        elRx = -0.22;
+        scapFwd = 0.010;
+      } else if (u < 0.77) {
+        // 4b. Rock-solid balanced two-foot stick hold!
+        fLZ = fRZ = 0.52;
+        pelvisY = 0.640;
+        pelvisZ = 0.42;
+        pelvisRx = 0.52;
+        footRxL = footRxR = -0.32;
+        shRxL = shRxR = -1.36;
+        elRx = -0.22;
+        scapFwd = 0.010;
+      } else if (u < 0.83) {
+        // 5a. Stand tall cleanly at landing spot
+        const a = smoothstep((u - 0.77) / 0.06);
+        fLZ = fRZ = 0.52;
+        pelvisY = lerp(0.640, 0.890, a);
+        pelvisZ = lerp(0.42, 0.52, a);
+        pelvisRx = lerp(0.52, 0.04, a);
+        footRxL = footRxR = lerp(-0.32, 0.0, a);
+        shRxL = shRxR = lerp(-1.36, -0.05, a);
+        elRx = lerp(-0.22, -0.18, a);
+      } else if (u < 0.885) {
+        // 5b. Grounded walk-back Step 1: Right foot steps +0.52 -> 0.00
+        const a = smoothstep((u - 0.83) / 0.055);
+        const arc = Math.sin(a * Math.PI);
+        fLZ = 0.52;
+        fRZ = lerp(0.52, 0.00, a);
+        fRY = RIG_DIMS.FOOT_HEIGHT + 0.08 * arc;
+        pelvisZ = lerp(0.52, 0.26, a);
+        pelvisY = 0.885 + 0.012 * arc;
+        shRxL = lerp(-0.05, -0.22, arc);
+        shRxR = lerp(-0.05, 0.18, arc);
+      } else if (u < 0.945) {
+        // 5c. Grounded walk-back Step 2: Left foot steps +0.52 -> -0.52
+        const a = smoothstep((u - 0.885) / 0.060);
+        const arc = Math.sin(a * Math.PI);
+        fRZ = 0.00;
+        fLZ = lerp(0.52, -0.52, a);
+        fLY = RIG_DIMS.FOOT_HEIGHT + 0.085 * arc;
+        pelvisZ = lerp(0.26, -0.26, a);
+        pelvisY = 0.885 + 0.014 * arc;
+        shRxL = lerp(-0.05, 0.18, arc);
+        shRxR = lerp(-0.05, -0.22, arc);
+      } else {
+        // 5d. Grounded walk-back Step 3: Right foot closes 0.00 -> -0.52 into start stance
+        const a = smoothstep((u - 0.945) / 0.055);
+        const arc = Math.sin(a * Math.PI);
+        fLZ = -0.52;
+        fRZ = lerp(0.00, -0.52, a);
+        fRY = RIG_DIMS.FOOT_HEIGHT + 0.08 * arc;
+        pelvisZ = lerp(-0.26, -0.52, a);
+        pelvisY = lerp(0.885, 0.915, a) + 0.010 * arc;
+        shRxL = lerp(-0.05, -0.18, arc);
+        shRxR = lerp(-0.05, 0.15, arc);
+      }
+
+      // Neutral braced spine throughout leap & stick
+      rig.pelvis.position.set(0, pelvisY, pelvisZ);
+      rig.pelvis.rotation.set(pelvisRx, 0, 0);
+      rig.spineLower.rotation.set(0.02, 0, 0);
+      rig.spineUpper.rotation.set(0.00, 0, 0);
+      rig.neck.rotation.set(-pelvisRx * 0.65, 0, 0);
+      setScapula(rig, 0, scapUp, scapFwd);
+
+      if (useAirFK) {
+        rig.leftHip.rotation.set(airHip, 0, 0.03);
+        rig.rightHip.rotation.set(airHip, 0, -0.03);
+        rig.leftKnee.rotation.set(airKnee, 0, 0);
+        rig.rightKnee.rotation.set(airKnee, 0, 0);
+        rig.leftFoot.rotation.set(airFoot, 0, 0);
+        rig.rightFoot.rotation.set(airFoot, 0, 0);
+        setToes(rig, 0, 0);
+      } else {
+        _tL.set(0.14, fLY, fLZ);
+        _tR.set(-0.14, fRY, fRZ);
+        _pL.set(0.14, 0.46, fLZ + 0.62);
+        _pR.set(-0.14, 0.46, fRZ + 0.62);
+        solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
+        solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
+        rig.leftFoot.rotation.set(footRxL, 0, 0);
+        rig.rightFoot.rotation.set(footRxR, 0, 0);
+        setToes(rig, toesRxL, toesRxR);
+      }
+
+      rig.leftShoulder.rotation.order = 'XZY';
+      rig.rightShoulder.rotation.order = 'XZY';
+      rig.leftShoulder.rotation.set(shRxL, 0, 0.14);
+      rig.rightShoulder.rotation.set(shRxR, 0, -0.14);
+      rig.leftElbow.rotation.set(elRx, 0, 0);
+      rig.rightElbow.rotation.set(elRx, 0, 0);
+      setHand(rig, 'both', 'open');
+    },
+  },
+
+  /* =========================================================================
+     31. SINGLE-ARM BENCH-SUPPORTED DUMBBELL ROW (Unilateral Left focus!
+         Right knee & flat right palm braced solidly on bench, flat neutral
+         spine with zero twist, sweeping lat J-arc to hip pocket!)
+     ========================================================================= */
+  supported_db_row: {
+    order: 'up-first',
+    camera: { pos: [2.20, 1.32, 1.38], target: [0.02, 0.72, 0.0] },
+    animate(rig, props, t, phaseInfo) {
+      const p = phaseInfo.progress; // 0 = bottom lat stretch, 1 = hip-pocket squeeze
+
+      // Bench positioned cleanly under right side (top pad flush at y = 0.440, Z in [-0.56, +0.56])
+      props.bench.visible = true;
+      props.bench.position.set(-0.14, 0, 0.00);
+      props.bench.scale.set(1.0, 1.0, 1.06);
+
+      props.leftDumbbell.visible = true;
+      props.leftDumbbell.position.set(0, -RIG_DIMS.HAND_GRIP, 0.01);
+      props.leftDumbbell.rotation.set(Math.PI / 2, 0, 0);
+
+      // Rock-solid flat neutral spine with sleek 13° chest-up table angle & ZERO lumbar twist!
+      rig.pelvis.position.set(-0.02, 0.865, -0.24);
+      rig.pelvis.rotation.set(1.34, 0, 0);
+      rig.spineLower.rotation.set(0.00, 0, 0);
+      rig.spineUpper.rotation.set(-0.02, lerp(0.01, -0.02, p), 0);
+      rig.neck.rotation.set(-0.12, 0, 0);
+
+      // Right supporting scapula packed pushing bench away; Left scapula glides protraction -> retraction
+      setScapula(rig, 0.004, -0.014, 0.016, 'right');
+      setScapula(rig, lerp(0.010, -0.016, p), lerp(0.006, -0.018, p), lerp(0.022, -0.028, p), 'left');
+
+      // Right knee braced 100% FLUSH on bench top (y = 0.485 - 0.047 = 0.438m) with shin flat back on pad
+      rig.rightHip.rotation.set(-1.85, 0, 0);
+      rig.rightKnee.rotation.set(2.08, 0, 0);
+      rig.rightFoot.rotation.set(0.45, 0, 0);
+
+      // Left stance foot planted solidly flat on floor beside bench (0° valgus)
+      _tL.set(0.26, RIG_DIMS.FOOT_HEIGHT, -0.30);
+      _pL.set(0.26, 0.48, 0.30);
+      solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
+      keepFootFlatWorld(rig.leftFoot, 0.0);
+      setToes(rig, 0, 0);
+
+      // Right bracing hand pressed 100% FLAT on bench cushion (y = 0.440)
+      _tR.set(-0.20, 0.462, 0.28);
+      _pR.set(-0.24, 0.74, 0.02);
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      alignHandFlatOnFloor(rig.rightHand, -1, 0, 1);
+      setHand(rig, 'right', 'flat');
+
+      // Working LEFT arm: sweeping lat J-arc toward hip pocket (forearm dead vertical at peak!)
+      _tL.set(lerp(0.22, 0.25, p), lerp(0.425, 0.785, p), lerp(0.27, -0.06, p));
+      _pL.set(lerp(0.28, 0.34, p), lerp(0.68, 1.16, p), lerp(0.06, -0.44, p));
+      solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
+      rig.leftHand.rotation.set(0, 0, 0);
+      setHand(rig, 'left', 'grip');
+    },
+  },
+
+  /* =========================================================================
+     32. BAND FACE PULL WITH EXTERNAL ROTATION (Dynamic 3D props.band anchored
+         to props.doorPost at face height y=1.48; "hands beat the elbows"
+         double-biceps finish 8cm behind elbows, zero lumbar arch!)
+     ========================================================================= */
+  band_face_pull: {
+    order: 'up-first',
+    camera: { pos: [2.12, 1.58, -1.55], target: [0.0, 1.28, 0.20] },
+    animate(rig, props, t, phaseInfo) {
+      const p = phaseInfo.progress; // 0 = forward reach under tension, 1 = peak ER double-biceps
+
+      if (props.doorPost) {
+        props.doorPost.visible = true;
+        props.doorPost.position.set(0, 0, 1.08);
+        props.doorPost.rotation.set(0, -Math.PI / 2, 0);
+      }
+      if (props.band) {
+        props.band.visible = true;
+      }
+
+      // Athletic staggered anti-extension stance (zero backward sway or lumbar arch!)
+      rig.pelvis.position.set(0, 0.910, -0.18);
+      rig.pelvis.rotation.set(0.04, 0, 0);
+      rig.spineLower.rotation.set(0.02, 0, 0); // Ribs knitted DOWN firmly over pelvis
+      rig.spineUpper.rotation.set(lerp(0.02, -0.03, p), 0, 0);
+      rig.neck.rotation.set(0, 0, 0); // Head stays tall (zero chin poke!)
+
+      // Scapular glide: forward protraction -> crisp depression & retraction squeeze
+      setScapula(rig, lerp(0.012, -0.016, p), lerp(-0.008, -0.018, p), lerp(0.022, -0.028, p));
+
+      // Staggered flat feet (left forward, right braced back)
+      _tL.set(0.13, RIG_DIMS.FOOT_HEIGHT, -0.05);
+      _tR.set(-0.13, RIG_DIMS.FOOT_HEIGHT, -0.34);
+      _pL.set(0.13, 0.48, 0.55);
+      _pR.set(-0.13, 0.48, 0.35);
+      solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
+      solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
+      keepFootFlatWorld(rig.leftFoot, 0.0);
+      keepFootFlatWorld(rig.rightFoot, 0.0);
+      setToes(rig, 0, 0);
+
+      // "Hands beat the elbows" external rotation at temple/ear level (wy=1.54, wx=0.48 -> zero band/ear clip!)
+      const wx = lerp(0.10, 0.48, p);
+      const wy = lerp(1.44, 1.54, p);
+      const wz = lerp(0.34, -0.30, p);
+      const px = lerp(0.28, 0.66, p);
+      const py = lerp(1.24, 1.24, p);
+      const pz = lerp(0.16, -0.18, p);
+
+      _tL.set(wx, wy, wz);
+      _tR.set(-wx, wy, wz);
+      _pL.set(px, py, pz);
+      _pR.set(-px, py, pz);
+      solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+
+      rig.leftHand.rotation.set(0, lerp(0, -0.25, p), 0);
+      rig.rightHand.rotation.set(0, lerp(0, 0.25, p), 0);
+      setHand(rig, 'both', 'grip');
+
+      // Dynamically stretch both teal elastic band strands from doorPost face-height anchor to gripped palms!
+      if (props.band && typeof props.band.updateStrands === 'function') {
+        rig.root.updateMatrixWorld(true);
+        _bandAnchor.set(0, 1.48, 1.03);
+        _bandL.set(0, -RIG_DIMS.HAND_GRIP, 0).applyMatrix4(rig.leftHand.matrixWorld);
+        _bandR.set(0, -RIG_DIMS.HAND_GRIP, 0).applyMatrix4(rig.rightHand.matrixWorld);
+        props.band.updateStrands(_bandAnchor, _bandL, _bandR);
+      }
     },
   },
 };

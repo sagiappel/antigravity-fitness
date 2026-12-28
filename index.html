@@ -88,14 +88,22 @@
           <div class="day-mode-bar" id="day-mode-bar" role="radiogroup" aria-label="מצב יום"></div>
         </section>
 
-        <!-- Day Summary & Collapsible Warmup / Mobility -->
+        <!-- Day Summary, Home/Park Switcher & Collapsible Warmup / Mobility -->
         <section class="day-hero-card">
+          <div class="location-switcher-row">
+            <span class="loc-label">איפה אתה מתאמן היום?</span>
+            <div class="location-segmented" id="location-segmented" role="radiogroup" aria-label="מיקום האימון">
+              <button type="button" class="loc-btn" data-loc="home" aria-checked="true">🏠 בבית</button>
+              <button type="button" class="loc-btn" data-loc="park" aria-checked="false">🌳 בגינה</button>
+            </div>
+          </div>
+
           <div class="day-hero-top">
             <div>
               <div class="day-meta-row">
                 <span class="meta-pill" id="day-location-pill">בית</span>
-                <span class="meta-pill" id="day-duration-pill">30–35 דק׳</span>
-                <span class="meta-pill meta-pill-accent" id="day-count-pill">6 תרגילים</span>
+                <span class="meta-pill" id="day-duration-pill">35–40 דק׳</span>
+                <span class="meta-pill meta-pill-accent" id="day-count-pill">9 תרגילים</span>
               </div>
               <h2 class="day-title" id="day-title">Push — דחיפה וכתפיים</h2>
             </div>
@@ -410,6 +418,6 @@
     <div id="toast" class="toast is-hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./src/app.js?v=7"></script>
+  <script type="module" src="./src/app.js?v=8"></script>
 </body>
 </html>
