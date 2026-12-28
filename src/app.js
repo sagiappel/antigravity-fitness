@@ -2,6 +2,7 @@ import {
   ATHLETE_PROFILE,
   DAY_MODES,
   MUSCLE_LABELS,
+  REST_PRESETS,
   WORKOUT_DAYS,
   getAdjustedDayExercises,
 } from './data/workouts.js';
@@ -9,10 +10,17 @@ import { renderMuscleThumbnailSVG } from './components/MuscleMiniMap.js';
 import { AnatomicalViewer } from './three/AnatomicalScene.js';
 import { soundEngine } from './utils/audio.js';
 import {
+  buildFullExportReport,
+  exportRawJsonBackup,
+  formatShortDate,
+  getExerciseRestSec,
+  importRawJsonBackup,
   incrementSip,
   loadState,
   recordWorkoutCompletion,
   saveState,
+  setExerciseOverloadStage,
+  setExerciseRestSec,
 } from './utils/storage.js';
 
 const CIRCUMFERENCE = 2 * Math.PI * 27; // r=27 in timer SVG
@@ -23,7 +31,7 @@ const appState = {
   activeExercises: [],
   activeExIndex: 0,
   activeSetNum: 1,
-  currentRepInput: 12,
+  currentRepInput: 15,
   setLogs: {}, // { [exerciseId]: number[] }
   isSlowMo: false,
   viewer: null,
@@ -35,7 +43,6 @@ const appState = {
   },
 };
 
-// DOM references
 const $ = (id) => document.getElementById(id);
 
 function init() {
@@ -139,7 +146,11 @@ function renderOverview() {
   const day = getSelectedDay();
   const modeId = appState.persisted.dayMode;
   const modeObj = DAY_MODES.find((m) => m.id === modeId) || DAY_MODES[0];
-  const exercises = getAdjustedDayExercises(day.id, modeId);
+  const exercises = getAdjustedDayExercises(
+    day.id,
+    modeId,
+    appState.persisted.overloadProgress
+  );
 
   $('day-title').textContent = day.titleHe;
   $('day-location-pill').textContent = day.location;
@@ -179,26 +190,38 @@ function renderOverview() {
         .join('');
       const extraLeftActive = ex.extraLeftSet && !appState.persisted.disabledExtraLeft[ex.id];
       const record = appState.persisted.records[ex.id];
+      const stageBadge =
+        ex.totalStages > 1
+          ? `<span class="stage-badge-mini ${ex.readyToLevelUp ? 'stage-badge-ready' : ''}">${
+              ex.readyToLevelUp
+                ? '⬆️ מוכן לשלב הבא'
+                : `שלב ${(ex.activeStageIndex ?? 0) + 1}/${ex.totalStages}`
+            }</span>`
+          : '';
+      const restSec = getExerciseRestSec(appState.persisted, ex);
+      const isCustomRest = appState.persisted.customRestSec?.[ex.id] !== undefined;
 
       html += `
         <button type="button" class="exercise-card" data-ex-index="${idx}">
           <div class="ex-thumb-wrap" aria-hidden="true">${svg}</div>
           <div class="ex-card-main">
             <div class="ex-card-top">
-              ${ex.anchorNum ? `<span class="anchor-badge">עוגן #${ex.anchorNum}</span>` : ''}
+              ${ex.anchorNum ? `<span class="anchor-badge">עוגן #${ex.anchorLabel || ex.anchorNum}</span>` : ''}
+              ${stageBadge}
               ${ex.unilateral ? `<span class="left-badge-mini">שמאל קודם${extraLeftActive ? ' +1' : ''}</span>` : ''}
             </div>
             <h3 class="ex-card-title">${ex.nameHe}</h3>
             <div class="ex-card-sub">
               <span>${ex.weightNote}</span>
-              ${record ? `<span>· שיא: ${record.best}</span>` : ''}
+              ${record ? `<span>· אחרון: ${record.best}</span>` : ''}
+              ${isCustomRest ? `<span>· מנוחה ${formatMMSS(restSec)}</span>` : ''}
               ${ex.modeNote ? `<span>· ${ex.modeNote}</span>` : ''}
             </div>
             <div class="ex-card-muscles">${musclesHtml}</div>
           </div>
           <div class="ex-card-sets">
-            <span class="ex-sets-big">${ex.sets}×${ex.reps.replace(' שנ׳', 's')}</span>
-            <span class="ex-sets-label">${ex.isIsometric ? 'החזקה' : 'סטים'}</span>
+            <span class="ex-sets-big">${ex.sets}×${ex.reps.replace(' שנ׳', 's').replace('/צד', '')}</span>
+            <span class="ex-sets-label">${ex.isIsometric ? 'החזקה' : 'יעד'}</span>
           </div>
         </button>
       `;
@@ -212,7 +235,11 @@ function renderOverview() {
 function openActiveWorkout(startIndex = 0) {
   soundEngine.tap();
   const day = getSelectedDay();
-  appState.activeExercises = getAdjustedDayExercises(day.id, appState.persisted.dayMode);
+  appState.activeExercises = getAdjustedDayExercises(
+    day.id,
+    appState.persisted.dayMode,
+    appState.persisted.overloadProgress
+  );
   if (!appState.activeExercises.length) {
     showToast('אין תרגילים זמינים במצב זה');
     return;
@@ -222,6 +249,7 @@ function openActiveWorkout(startIndex = 0) {
   appState.activeSetNum = 1;
   appState.setLogs = {};
   stopTimer();
+  $('rest-picker-bar').classList.add('is-hidden');
 
   $('view-overview').classList.remove('is-active');
   $('view-active').classList.add('is-active');
@@ -243,8 +271,23 @@ function openActiveWorkout(startIndex = 0) {
   renderActiveExercise();
 }
 
+function refreshCurrentActiveExercises() {
+  const day = getSelectedDay();
+  const prevId = getCurrentExercise()?.id;
+  appState.activeExercises = getAdjustedDayExercises(
+    day.id,
+    appState.persisted.dayMode,
+    appState.persisted.overloadProgress
+  );
+  if (prevId) {
+    const foundIdx = appState.activeExercises.findIndex((e) => e.id === prevId);
+    if (foundIdx >= 0) appState.activeExIndex = foundIdx;
+  }
+}
+
 function exitActiveWorkout() {
   stopTimer();
+  $('rest-picker-bar').classList.add('is-hidden');
   $('view-active').classList.remove('is-active');
   $('view-active').setAttribute('aria-hidden', 'true');
   $('view-overview').classList.add('is-active');
@@ -255,10 +298,41 @@ function getCurrentExercise() {
   return appState.activeExercises[appState.activeExIndex];
 }
 
-function parseDefaultRepValue(ex) {
-  if (ex.isIsometric) return ex.holdSec || 45;
-  const parsed = parseInt(String(ex.targetLogValue || ex.reps), 10);
-  return Number.isFinite(parsed) && parsed > 0 ? parsed : 12;
+function parseHighRangeDefault(ex) {
+  // Always pre-fill the HIGH END of the target range!
+  if (ex.isIsometric) return Number(ex.holdSec || ex.targetLogValue) || 45;
+  const fromTarget = parseInt(String(ex.targetLogValue || ''), 10);
+  if (Number.isFinite(fromTarget) && fromTarget > 0) return fromTarget;
+  const nums = String(ex.reps || '').match(/\d+/g);
+  if (nums && nums.length > 0) return parseInt(nums[nums.length - 1], 10);
+  return 12;
+}
+
+function renderRestPicker(ex) {
+  const currentRest = getExerciseRestSec(appState.persisted, ex);
+  const recommended = ex.restSec || 90;
+  const isCustom = appState.persisted.customRestSec?.[ex.id] !== undefined;
+
+  $('rest-picker-title').textContent = `זמן מנוחה ל-${ex.nameHe} (מומלץ: ${formatMMSS(recommended)}):`;
+  $('btn-rest-reset').classList.toggle('is-hidden', !isCustom);
+
+  const presets = Array.from(new Set([...REST_PRESETS, recommended])).sort((a, b) => a - b);
+  $('rest-presets-row').innerHTML = presets
+    .map((sec) => {
+      const active = sec === currentRest;
+      const isRec = sec === recommended;
+      return `
+        <button
+          type="button"
+          class="rest-preset-btn ${active ? 'is-active' : ''}"
+          data-rest-sec="${sec}"
+        >
+          <span>${formatMMSS(sec)}</span>
+          ${isRec ? '<span class="rest-rec-tag">מומלץ</span>' : ''}
+        </button>
+      `;
+    })
+    .join('');
 }
 
 function renderActiveExercise() {
@@ -266,6 +340,7 @@ function renderActiveExercise() {
   if (!ex) return;
 
   stopTimer();
+  $('rest-picker-bar').classList.add('is-hidden');
   const totalEx = appState.activeExercises.length;
   const totalSets = ex.sets;
 
@@ -278,20 +353,18 @@ function renderActiveExercise() {
   $('active-ex-title').textContent = ex.nameHe;
   $('active-ex-en').textContent = ex.nameEn;
   $('active-ex-target').textContent = ex.isIsometric
-    ? `יעד: ${ex.holdSec} שנ׳ החזקה`
+    ? `יעד: ${ex.holdSec} שנ׳`
     : `יעד: ${ex.reps} חזרות`;
   $('active-ex-weight').textContent = ex.weightNote;
   $('stage-tempo-pill').textContent = ex.tempo?.label || 'טמפו מבוקר';
 
-  // Video backup search link
   const q = encodeURIComponent(ex.videoQuery || `${ex.nameEn} proper form`);
   $('btn-video-backup').href = `https://www.youtube.com/results?search_query=${q}`;
 
-  // Prev/Next buttons
   $('btn-prev-ex').disabled = appState.activeExIndex === 0;
   $('btn-next-ex').disabled = appState.activeExIndex === totalEx - 1;
 
-  // Muscle tags + Left-first badge
+  // Muscle tags + Left-first + Overload Stage
   const tags = [];
   for (const m of ex.primaryMuscles) {
     tags.push(`<span class="muscle-tag muscle-tag-primary">● ${MUSCLE_LABELS[m] || m}</span>`);
@@ -302,6 +375,11 @@ function renderActiveExercise() {
   if (ex.unilateral) {
     tags.push(`<span class="muscle-tag muscle-tag-left">שמאל קודם</span>`);
   }
+  if (ex.activeStageLabel) {
+    tags.push(
+      `<span class="muscle-tag" style="background:var(--bg-subtle);color:var(--text-secondary)">${ex.activeStageLabel}</span>`
+    );
+  }
   $('active-muscle-tags').innerHTML = tags.join('');
 
   // Max 3 ultra-short cues
@@ -310,36 +388,63 @@ function renderActiveExercise() {
     .map((cue) => `<span class="cue-chip"><span class="cue-check">✓</span><span>${cue}</span></span>`)
     .join('');
 
+  // Progressive Overload Ready-to-Advance banner
+  const readyBar = $('overload-ready-bar');
+  if (ex.readyToLevelUp && ex.overloadStages) {
+    const nextStage = ex.overloadStages[(ex.activeStageIndex ?? 0) + 1];
+    $('overload-ready-text').textContent = `⬆️ סגרת את הטווח הגבוה! השלב הבא: ${nextStage.label}`;
+    readyBar.classList.remove('is-hidden');
+  } else {
+    readyBar.classList.add('is-hidden');
+  }
+
   // Extra left set bar
   const extraLeftBar = $('left-extra-bar');
   const isExtraLeftEnabled = ex.extraLeftSet && !appState.persisted.disabledExtraLeft[ex.id];
-  if (isExtraLeftEnabled) {
-    extraLeftBar.classList.remove('is-hidden');
-  } else {
-    extraLeftBar.classList.add('is-hidden');
-  }
+  extraLeftBar.classList.toggle('is-hidden', !isExtraLeftEnabled);
 
-  // Rep / hold stepper
-  appState.currentRepInput = parseDefaultRepValue(ex);
-  $('recorder-label').textContent = ex.isIsometric ? 'זמן החזקה (שנ׳):' : 'חזרות בסט זה:';
+  // Pre-fill HIGH END of range!
+  appState.currentRepInput = parseHighRangeDefault(ex);
+  $('recorder-label').textContent = ex.isIsometric
+    ? 'זמן החזקה (שנ׳ · גבוה בטווח):'
+    : 'חזרות (ברירת מחדל = גבוה בטווח):';
   $('active-rep-val').textContent = ex.isIsometric
     ? `${appState.currentRepInput}s`
     : String(appState.currentRepInput);
 
-  // Safety & progression drawer (collapsed by default so zero text clutter!)
+  // Safety & Progressive Overload drawer
   const safetyEl = $('safety-drawer');
   safetyEl.classList.add('is-hidden');
+  const lastSetsStr = ex.lastSessionSets
+    ? ex.lastSessionSets.map((v) => `${v}${ex.isIsometric ? 's' : ''}`).join(', ')
+    : ex.baseline || 'טרם תועד';
+
+  let stageControlsHtml = '';
+  if (ex.overloadStages && ex.overloadStages.length > 1) {
+    const idx = ex.activeStageIndex ?? 0;
+    stageControlsHtml = `
+      <div class="stage-controls-drawer">
+        <span><strong>שלב Overload:</strong> ${idx + 1}/${ex.overloadStages.length} (${ex.activeStageLabel})</span>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="text-mini-btn" id="btn-drawer-stage-prev" ${idx === 0 ? 'disabled' : ''}>שלב קודם</button>
+          <button type="button" class="text-mini-btn" id="btn-drawer-stage-next" ${idx >= ex.overloadStages.length - 1 ? 'disabled' : ''}>שלב הבא ⬆️</button>
+        </div>
+      </div>
+    `;
+  }
+
   safetyEl.innerHTML = `
     <div><strong>דגש בטיחות:</strong> ${ex.safetyNote}</div>
-    <div><strong>מסלול התקדמות:</strong> ${ex.progression}</div>
+    <div><strong>ביצוע אחרון:</strong> ${lastSetsStr}</div>
+    <div><strong>מסלול Progressive Overload:</strong> ${ex.progression}</div>
     ${ex.modeNote ? `<div><strong>מצב יום פעיל:</strong> ${ex.modeNote}</div>` : ''}
+    ${stageControlsHtml}
   `;
 
-  // Configure Timer Display & Primary CTA
+  renderRestPicker(ex);
   resetTimerDisplayForExercise(ex);
   updatePrimaryCtaLabel();
 
-  // Load into Live 3D Anatomical Viewer
   if (appState.viewer) {
     appState.viewer.setExercise({
       animId: ex.animId,
@@ -367,7 +472,7 @@ function updatePrimaryCtaLabel() {
   }
 
   if (ex.isIsometric) {
-    btnLabel.textContent = `התחל החזקה · סט ${appState.activeSetNum} (${ex.holdSec} שנ׳)`;
+    btnLabel.textContent = `התחל החזקה · סט ${appState.activeSetNum} (${appState.currentRepInput} שנ׳)`;
   } else if (
     appState.activeExIndex === appState.activeExercises.length - 1 &&
     appState.activeSetNum === ex.sets
@@ -378,7 +483,7 @@ function updatePrimaryCtaLabel() {
   }
 }
 
-/* ==================== SMART TIMERS (REST & ISOMETRIC HOLD) ==================== */
+/* ==================== SMART TIMERS (EDITABLE REST & ISOMETRIC HOLD) ==================== */
 function formatMMSS(sec) {
   const s = Math.max(0, Math.ceil(sec));
   const m = Math.floor(s / 60);
@@ -397,11 +502,16 @@ function setTimerVisual(remaining, total, subLabel, isHolding = false) {
 }
 
 function resetTimerDisplayForExercise(ex) {
-  $('timer-quick-actions').classList.add('is-hidden');
+  const restSec = getExerciseRestSec(appState.persisted, ex);
+  $('btn-timer-add15').classList.add('is-hidden');
+  $('btn-timer-skip').classList.add('is-hidden');
+  $('btn-toggle-rest-picker').classList.remove('is-hidden');
+  $('btn-toggle-rest-picker').textContent = `⏱ מנוחה: ${formatMMSS(restSec)} ✎`;
+
   if (ex.isIsometric) {
-    setTimerVisual(ex.holdSec || 45, ex.holdSec || 45, 'החזקה', true);
+    setTimerVisual(appState.currentRepInput || ex.holdSec || 45, appState.currentRepInput || ex.holdSec || 45, 'החזקה', true);
   } else {
-    setTimerVisual(ex.restSec || 90, ex.restSec || 90, 'מנוחה', false);
+    setTimerVisual(restSec, restSec, 'מנוחה ✎', false);
   }
 }
 
@@ -411,7 +521,8 @@ function stopTimer() {
     appState.timer.intervalId = null;
   }
   appState.timer.mode = 'idle';
-  $('timer-quick-actions')?.classList.add('is-hidden');
+  $('btn-timer-add15')?.classList.add('is-hidden');
+  $('btn-timer-skip')?.classList.add('is-hidden');
   $('btn-active-water')?.classList.remove('is-reminding');
 }
 
@@ -421,8 +532,9 @@ function startRestTimer(seconds) {
   appState.timer.totalSec = seconds;
   appState.timer.remainingSec = seconds;
 
-  $('timer-quick-actions').classList.remove('is-hidden');
-  $('btn-active-water')?.classList.add('is-reminding'); // Gentle hydration reminder during rest!
+  $('btn-timer-add15').classList.remove('is-hidden');
+  $('btn-timer-skip').classList.remove('is-hidden');
+  $('btn-active-water')?.classList.add('is-reminding');
   setTimerVisual(seconds, seconds, 'מנוחה', false);
   updatePrimaryCtaLabel();
 
@@ -446,6 +558,7 @@ function startRestTimer(seconds) {
 
 function startIsometricHoldFlow(holdSeconds) {
   stopTimer();
+  $('rest-picker-bar').classList.add('is-hidden');
   appState.timer.mode = 'prep';
   appState.timer.totalSec = 5;
   appState.timer.remainingSec = 5;
@@ -461,7 +574,6 @@ function startIsometricHoldFlow(holdSeconds) {
         if (appState.timer.remainingSec <= 3) soundEngine.tick();
         setTimerVisual(appState.timer.remainingSec, 5, 'התמקם', true);
       } else {
-        // Transition to actual Hold
         soundEngine.complete();
         appState.timer.mode = 'hold';
         appState.timer.totalSec = holdSeconds;
@@ -490,7 +602,6 @@ function handlePrimaryCtaClick() {
   const ex = getCurrentExercise();
   if (!ex) return;
 
-  // If resting -> skip rest immediately
   if (appState.timer.mode === 'rest') {
     soundEngine.tap();
     stopTimer();
@@ -499,13 +610,11 @@ function handlePrimaryCtaClick() {
     return;
   }
 
-  // If isometric and idle -> start 5s prep + hold timer
   if (ex.isIsometric && appState.timer.mode === 'idle') {
     startIsometricHoldFlow(appState.currentRepInput || ex.holdSec || 45);
     return;
   }
 
-  // If isometric and holding -> record elapsed seconds & finish set
   if (ex.isIsometric && (appState.timer.mode === 'hold' || appState.timer.mode === 'prep')) {
     if (appState.timer.mode === 'hold') {
       const held = Math.max(5, appState.timer.totalSec - appState.timer.remainingSec);
@@ -515,7 +624,6 @@ function handlePrimaryCtaClick() {
     return;
   }
 
-  // Regular rep exercise -> log set and advance
   finishCurrentSetAndAdvance();
 }
 
@@ -527,23 +635,24 @@ function finishCurrentSetAndAdvance() {
   if (!appState.setLogs[ex.id]) appState.setLogs[ex.id] = [];
   appState.setLogs[ex.id].push(appState.currentRepInput);
 
+  const restToUse = getExerciseRestSec(appState.persisted, ex);
+
   if (appState.activeSetNum < ex.sets) {
     appState.activeSetNum += 1;
     $('active-set-counter').textContent = `סט ${appState.activeSetNum} / ${ex.sets}`;
     const totalEx = appState.activeExercises.length;
     const pct = ((appState.activeExIndex + (appState.activeSetNum - 1) / ex.sets) / totalEx) * 100;
     $('active-progress-fill').style.width = `${Math.max(8, Math.min(100, pct))}%`;
-    startRestTimer(ex.restSec || 90);
+    startRestTimer(restToUse);
     return;
   }
 
-  // Finished all sets of this exercise
   stopTimer();
   if (appState.activeExIndex < appState.activeExercises.length - 1) {
     appState.activeExIndex += 1;
     appState.activeSetNum = 1;
     renderActiveExercise();
-    startRestTimer(ex.restSec || 75);
+    startRestTimer(getExerciseRestSec(appState.persisted, getCurrentExercise()));
     showToast(`מעולה! עברת ל-${getCurrentExercise().nameHe}`);
   } else {
     completeEntireWorkout();
@@ -553,43 +662,80 @@ function finishCurrentSetAndAdvance() {
 function completeEntireWorkout() {
   stopTimer();
   const day = getSelectedDay();
-  const logText = recordWorkoutCompletion(appState.persisted, {
+  const { logText, leveledUpSuggestions } = recordWorkoutCompletion(appState.persisted, {
     day,
     exercises: appState.activeExercises,
     setLogs: appState.setLogs,
     modeId: appState.persisted.dayMode,
   });
 
+  const levelBox = $('summary-levelup-box');
+  if (leveledUpSuggestions.length > 0) {
+    levelBox.classList.remove('is-hidden');
+    levelBox.innerHTML =
+      `<strong>⬆️ סגרת את הטווח הגבוה! אפשר לעלות שלב ל-Progressive Overload:</strong>` +
+      leveledUpSuggestions
+        .map(
+          (s) => `
+            <div class="summary-levelup-item">
+              <span>${s.nameHe} → <strong>${s.nextLabel}</strong></span>
+              <button type="button" class="text-mini-btn btn-summary-advance" data-ex-id="${s.id}" data-next-stage="${s.nextStageIndex}">אשר עליית שלב</button>
+            </div>
+          `
+        )
+        .join('');
+  } else {
+    levelBox.classList.add('is-hidden');
+  }
+
   $('gemini-log-output').value = logText;
   $('modal-summary').classList.remove('is-hidden');
 }
 
+/* ==================== HISTORY, OVERLOAD MEMORY & FULL EXPORT ==================== */
 function openHistoryModal() {
   const container = $('history-content');
-  const allAnchors = WORKOUT_DAYS.flatMap((d) => d.exercises).filter((e) => e.tier === 1);
+  const tracked = WORKOUT_DAYS.flatMap((d) =>
+    d.exercises.filter((e) => e.tier === 1 || e.overloadStages)
+  );
 
-  let html = '<div class="section-divider-label">9 תרגילי העוגן</div>';
-  for (const ex of allAnchors) {
+  let html = '<div class="section-divider-label">זיכרון Progressive Overload (עוגנים ותרגילי מפתח)</div>';
+  for (const ex of tracked) {
     const rec = appState.persisted.records[ex.id];
+    const prog = appState.persisted.overloadProgress?.[ex.id];
+    const stageIdx = prog?.stageIndex ?? 0;
+    const stageObj = ex.overloadStages?.[stageIdx];
+    const customRest = appState.persisted.customRestSec?.[ex.id];
+
     html += `
       <div class="record-row">
         <div>
-          <strong>#${ex.anchorNum || ''} ${ex.nameHe}</strong>
-          <div style="font-size:0.74rem;color:var(--text-secondary)">${ex.nameEn} ${rec ? `· ${rec.lastDate}` : ''}</div>
+          <strong>${ex.anchorNum ? `#${ex.anchorLabel || ex.anchorNum} ` : ''}${ex.nameHe}</strong>
+          <div style="font-size:0.74rem;color:var(--text-secondary)">
+            ${stageObj ? `שלב ${stageIdx + 1}/${ex.overloadStages.length}: ${stageObj.label}` : ex.nameEn}
+            ${customRest ? ` · מנוחה מותאמת: ${formatMMSS(customRest)}` : ''}
+          </div>
         </div>
-        <span class="record-best">${rec ? rec.best : ex.baseline || 'טרם תועד'}</span>
+        <div style="display:flex;flex-direction:column;align-items:flex-end;gap:4px;">
+          <span class="record-best">${rec ? rec.best : ex.baseline || 'טרם תועד'}</span>
+          ${
+            prog?.readyToLevelUp && ex.overloadStages && stageIdx < ex.overloadStages.length - 1
+              ? `<button type="button" class="text-mini-btn btn-hist-advance" data-ex-id="${ex.id}" data-next-stage="${stageIdx + 1}">⬆️ עלה לשלב ${stageIdx + 2}</button>`
+              : ''
+          }
+        </div>
       </div>
     `;
   }
 
   if (appState.persisted.history.length > 0) {
-    html += '<div class="section-divider-label">אימונים אחרונים</div>';
-    for (const item of appState.persisted.history.slice(0, 5)) {
+    html += '<div class="section-divider-label">אימונים שהושלמו</div>';
+    for (const item of appState.persisted.history.slice(0, 10)) {
       html += `
         <div class="record-row">
           <div>
             <strong>${item.dayLabel} (${item.location})</strong>
-            <div style="font-size:0.74rem;color:var(--text-secondary)">${item.date}</div>
+            <div style="font-size:0.74rem;color:var(--text-secondary)">${item.date} · מצב: ${item.modeId || 'normal'}</div>
           </div>
           <button type="button" class="text-mini-btn copy-hist-btn" data-log="${encodeURIComponent(item.logText)}">העתק לוג</button>
         </div>
@@ -601,13 +747,32 @@ function openHistoryModal() {
   $('modal-history').classList.remove('is-hidden');
 }
 
+function openFullExportModal() {
+  const report = buildFullExportReport(appState.persisted, WORKOUT_DAYS);
+  $('full-export-output').value = report;
+  $('modal-history').classList.add('is-hidden');
+  $('modal-export').classList.remove('is-hidden');
+}
+
+function downloadTextFile(filename, content, mimeType = 'text/markdown;charset=utf-8') {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
 let toastTimer = null;
 function showToast(msg) {
   const el = $('toast');
   el.textContent = msg;
   el.classList.remove('is-hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('is-hidden'), 2400);
+  toastTimer = setTimeout(() => el.classList.add('is-hidden'), 2500);
 }
 
 /* ==================== EVENT LISTENERS ==================== */
@@ -619,6 +784,12 @@ function bindEvents() {
   $('btn-active-water').addEventListener('click', handleSip);
 
   $('btn-open-log-history').addEventListener('click', openHistoryModal);
+  $('btn-export-all').addEventListener('click', openFullExportModal);
+  $('btn-history-open-export').addEventListener('click', openFullExportModal);
+  $('btn-summary-export-full').addEventListener('click', () => {
+    $('modal-summary').classList.add('is-hidden');
+    openFullExportModal();
+  });
 
   $('day-tabs').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-day-id]');
@@ -702,6 +873,10 @@ function bindEvents() {
     $('active-rep-val').textContent = ex?.isIsometric
       ? `${appState.currentRepInput}s`
       : String(appState.currentRepInput);
+    if (ex?.isIsometric && appState.timer.mode === 'idle') {
+      resetTimerDisplayForExercise(ex);
+      updatePrimaryCtaLabel();
+    }
   });
 
   $('btn-rep-plus').addEventListener('click', () => {
@@ -711,10 +886,70 @@ function bindEvents() {
     $('active-rep-val').textContent = ex?.isIsometric
       ? `${appState.currentRepInput}s`
       : String(appState.currentRepInput);
+    if (ex?.isIsometric && appState.timer.mode === 'idle') {
+      resetTimerDisplayForExercise(ex);
+      updatePrimaryCtaLabel();
+    }
   });
 
   $('btn-toggle-safety').addEventListener('click', () => {
     $('safety-drawer').classList.toggle('is-hidden');
+  });
+
+  // Editable Rest Picker toggle & selection
+  const toggleRestPicker = () => {
+    const ex = getCurrentExercise();
+    if (!ex) return;
+    soundEngine.tap();
+    renderRestPicker(ex);
+    $('rest-picker-bar').classList.toggle('is-hidden');
+  };
+
+  $('btn-toggle-rest-picker').addEventListener('click', toggleRestPicker);
+  $('timer-ring-box').addEventListener('click', toggleRestPicker);
+
+  $('rest-presets-row').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-rest-sec]');
+    if (!btn) return;
+    const ex = getCurrentExercise();
+    if (!ex) return;
+    const sec = Number(btn.dataset.restSec);
+    soundEngine.tap();
+    setExerciseRestSec(appState.persisted, ex.id, sec);
+    renderRestPicker(ex);
+    if (appState.timer.mode === 'rest') {
+      startRestTimer(sec);
+    } else if (appState.timer.mode === 'idle') {
+      resetTimerDisplayForExercise(ex);
+    }
+    $('rest-picker-bar').classList.add('is-hidden');
+    showToast(`⏱ נשמרה מנוחה של ${formatMMSS(sec)} ל-${ex.nameHe}`);
+  });
+
+  $('btn-rest-reset').addEventListener('click', () => {
+    const ex = getCurrentExercise();
+    if (!ex) return;
+    soundEngine.tap();
+    setExerciseRestSec(appState.persisted, ex.id, null);
+    renderRestPicker(ex);
+    if (appState.timer.mode === 'rest') {
+      startRestTimer(ex.restSec || 90);
+    } else if (appState.timer.mode === 'idle') {
+      resetTimerDisplayForExercise(ex);
+    }
+    $('rest-picker-bar').classList.add('is-hidden');
+    showToast(`⏱ אופס למומלץ (${formatMMSS(ex.restSec || 90)})`);
+  });
+
+  // Advance stage directly from active banner
+  $('btn-advance-stage').addEventListener('click', () => {
+    const ex = getCurrentExercise();
+    if (!ex || !ex.overloadStages) return;
+    const nextIdx = Math.min((ex.activeStageIndex ?? 0) + 1, ex.overloadStages.length - 1);
+    setExerciseOverloadStage(appState.persisted, ex.id, nextIdx);
+    refreshCurrentActiveExercises();
+    renderActiveExercise();
+    showToast(`⬆️ עלית ל-${getCurrentExercise().activeStageLabel}!`);
   });
 
   $('btn-toggle-extra-left').addEventListener('click', () => {
@@ -744,15 +979,6 @@ function bindEvents() {
     updatePrimaryCtaLabel();
   });
 
-  $('timer-ring-box').addEventListener('click', () => {
-    const ex = getCurrentExercise();
-    if (!ex) return;
-    if (appState.timer.mode === 'idle') {
-      if (ex.isIsometric) startIsometricHoldFlow(appState.currentRepInput || ex.holdSec || 45);
-      else startRestTimer(ex.restSec || 90);
-    }
-  });
-
   $('btn-copy-log').addEventListener('click', async () => {
     const text = $('gemini-log-output').value;
     try {
@@ -765,13 +991,98 @@ function bindEvents() {
     }
   });
 
+  $('btn-copy-full-export').addEventListener('click', async () => {
+    const text = $('full-export-output').value;
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('📋 הדוח המלא הועתק! אפשר להדביק ישירות לסוכן');
+    } catch {
+      $('full-export-output').select();
+      document.execCommand('copy');
+      showToast('📋 הדוח המלא הועתק!');
+    }
+  });
+
+  $('btn-download-md').addEventListener('click', () => {
+    const dateTag = formatShortDate().replace(/\//g, '-');
+    downloadTextFile(`fitness-report-${dateTag}.md`, $('full-export-output').value);
+    showToast('⬇ קובץ הדוח (.md) ירד בהצלחה');
+  });
+
+  $('btn-download-json').addEventListener('click', () => {
+    const dateTag = formatShortDate().replace(/\//g, '-');
+    downloadTextFile(
+      `fitness-backup-${dateTag}.json`,
+      exportRawJsonBackup(appState.persisted),
+      'application/json;charset=utf-8'
+    );
+    showToast('💾 קובץ הגיבוי (.json) ירד בהצלחה');
+  });
+
+  $('input-import-json').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      appState.persisted = importRawJsonBackup(text);
+      applyTheme(appState.persisted.theme);
+      renderDayModes();
+      renderOverview();
+      updateHydrationDisplays();
+      $('full-export-output').value = buildFullExportReport(appState.persisted, WORKOUT_DAYS);
+      showToast('📂 הגיבוי שוחזר בהצלחה!');
+    } catch {
+      showToast('❌ שגיאה: קובץ גיבוי לא תקין');
+    }
+    e.target.value = '';
+  });
+
+  // Delegated clicks for modals, safety drawer stage buttons, and history buttons
   document.addEventListener('click', async (e) => {
     const closeBtn = e.target.closest('[data-close-modal]');
     if (closeBtn) {
       const modalId = closeBtn.dataset.closeModal;
       $(modalId)?.classList.add('is-hidden');
       if (modalId === 'modal-summary') exitActiveWorkout();
+      return;
     }
+
+    const drawerPrev = e.target.closest('#btn-drawer-stage-prev');
+    if (drawerPrev) {
+      const ex = getCurrentExercise();
+      if (!ex) return;
+      const nextIdx = Math.max(0, (ex.activeStageIndex ?? 0) - 1);
+      setExerciseOverloadStage(appState.persisted, ex.id, nextIdx);
+      refreshCurrentActiveExercises();
+      renderActiveExercise();
+      showToast(`עברת ל-${getCurrentExercise().activeStageLabel}`);
+      return;
+    }
+
+    const drawerNext = e.target.closest('#btn-drawer-stage-next');
+    if (drawerNext) {
+      const ex = getCurrentExercise();
+      if (!ex || !ex.overloadStages) return;
+      const nextIdx = Math.min((ex.activeStageIndex ?? 0) + 1, ex.overloadStages.length - 1);
+      setExerciseOverloadStage(appState.persisted, ex.id, nextIdx);
+      refreshCurrentActiveExercises();
+      renderActiveExercise();
+      showToast(`⬆️ עברת ל-${getCurrentExercise().activeStageLabel}`);
+      return;
+    }
+
+    const sumAdv = e.target.closest('.btn-summary-advance, .btn-hist-advance');
+    if (sumAdv) {
+      const exId = sumAdv.dataset.exId;
+      const nextStage = Number(sumAdv.dataset.nextStage);
+      setExerciseOverloadStage(appState.persisted, exId, nextStage);
+      sumAdv.disabled = true;
+      sumAdv.textContent = '✓ עודכן!';
+      renderOverview();
+      showToast('⬆️ שלב ה-Progressive Overload עודכן לאימון הבא!');
+      return;
+    }
+
     const copyHist = e.target.closest('.copy-hist-btn');
     if (copyHist) {
       const txt = decodeURIComponent(copyHist.dataset.log || '');

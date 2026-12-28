@@ -236,8 +236,8 @@ export const EXERCISE_ANIMATIONS = {
 
       // Pivot body cleanly around toe contact on front edge of elevated bench
       const toeZ = -0.78;
-      const toeY = 0.54;
-      const bodyPitch = lerp(1.54, 1.84, p); // Slight decline at top -> deep ~15-20° decline at bottom
+      const toeY = 0.56;
+      const bodyPitch = lerp(1.50, 1.72, p); // Safe decline (~15-20°) — chest & head stay cleanly above floor
       const pelvisDistFromToes = 0.90;
 
       // Vector from toes up along straight legs toward pelvis
@@ -293,12 +293,12 @@ export const EXERCISE_ANIMATIONS = {
     animate(rig, props, t, phaseInfo) {
       const p = phaseInfo.progress; // 0 = pressed tall, 1 = head diving forward/down past hands
 
-      // Inverted V: hips high, diving slightly forward and down as arms bend
-      const hipY = lerp(0.94, 0.78, p);
-      const hipZ = lerp(-0.14, 0.06, p);
+      // Inverted V: hips high, diving forward/down while keeping head safely clear of floor (~14cm)
+      const hipY = lerp(0.96, 0.85, p);
+      const hipZ = lerp(-0.14, 0.04, p);
       rig.pelvis.position.set(0, hipY, hipZ);
-      // Torso pitched steeply downward (~130° forward from vertical!)
-      rig.pelvis.rotation.set(lerp(2.22, 2.38, p), 0, 0);
+      // Torso pitched steeply downward (~125°-134° forward from vertical)
+      rig.pelvis.rotation.set(lerp(2.18, 2.33, p), 0, 0);
       rig.spineLower.rotation.set(0.06, 0, 0);
       rig.spineUpper.rotation.set(0.06, 0, 0);
       rig.neck.rotation.set(-0.15, 0, 0);
@@ -402,15 +402,10 @@ export const EXERCISE_ANIMATIONS = {
       rig.leftFoot.rotation.set(0, 0, 0);
       rig.rightFoot.rotation.set(0, 0, 0);
 
-      // Left upper arm locked almost vertical overhead (slight flare to clear head)
+      // Left upper arm vertical with slight lateral clearance so dumbbell never clips skull
       rig.leftShoulder.rotation.order = 'XZY';
-      // rx = -3.02 points upper arm straight up with elbow facing forward-up;
-      // rz = 0.08 keeps upper arm snug beside ear
-      rig.leftShoulder.rotation.set(-3.00, 0.14, 0.06);
-      // Elbow flexes deeply behind head: elbow.rx = -0.18 (top) -> -2.25 (deep stretch)
-      // Wait: when shoulder.rx = -PI, local +Z of upper arm points toward -Z (BEHIND head!).
-      // So negative elbow.rx bends forearm directly BEHIND the head! Exact!
-      rig.leftElbow.rotation.set(lerp(-0.16, -2.28, p), 0, 0);
+      rig.leftShoulder.rotation.set(-2.90, 0.16, 0.18);
+      rig.leftElbow.rotation.set(lerp(-0.18, -2.02, p), 0, 0);
       rig.leftHand.rotation.set(0.15 * p, 0, 0);
       props.leftDumbbell.rotation.set(0, 0, Math.PI / 2);
 
@@ -426,38 +421,39 @@ export const EXERCISE_ANIMATIONS = {
      ========================================================================= */
   pullup_overhand: {
     order: 'up-first',
-    camera: { pos: [1.55, 1.66, -2.25], target: [0.0, 1.42, 0.0] },
+    camera: { pos: [1.55, 1.72, -2.35], target: [0.0, 1.62, -0.12] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = dead hang, 1 = chest/chin pulled to bar
+      const p = phaseInfo.progress; // 0 = full hang locked to bar, 1 = chin cleanly above & behind bar
       props.pullupBar.visible = true;
 
       const barY = RIG_DIMS.BAR_HIGH_Y;
-      // Body rises ~0.50m from hang to top pull
-      const pelvisY = lerp(0.96, 1.47, p);
-      const pelvisZ = lerp(0.02, -0.07, p);
+      // Exact reach: shoulder is 0.485m above pelvis, arm length 0.56m -> pelvis starts at 1.18m so hands stay 100% locked on bar!
+      // Body stays cleanly BEHIND bar (z <= -0.14..-0.24) so head/nose NEVER clips through the bar at z = 0!
+      const pelvisY = lerp(1.18, 1.64, p);
+      const pelvisZ = lerp(-0.12, -0.23, p);
       rig.pelvis.position.set(0, pelvisY, pelvisZ);
-      rig.pelvis.rotation.set(lerp(0.02, -0.10, p), 0, 0);
+      rig.pelvis.rotation.set(lerp(-0.02, -0.10, p), 0, 0);
 
-      // Slight proud chest thoracic arch at top
-      rig.spineLower.rotation.set(lerp(0.0, -0.06, p), 0, 0);
-      rig.spineUpper.rotation.set(lerp(0.04, -0.16, p), 0, 0);
-      rig.neck.rotation.set(lerp(-0.08, -0.14, p), 0, 0);
+      // Proud chest arch toward bar while keeping head cleanly behind bar plane
+      rig.spineLower.rotation.set(lerp(0.0, -0.04, p), 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.02, -0.09, p), 0, 0);
+      rig.neck.rotation.set(lerp(-0.05, -0.08, p), 0, 0);
 
-      // Legs neatly tucked/bent slightly behind so feet stay well above floor
-      rig.leftHip.rotation.set(lerp(0.06, 0.16, p), 0, 0.04);
-      rig.rightHip.rotation.set(lerp(0.06, 0.16, p), 0, -0.04);
-      rig.leftKnee.rotation.set(lerp(0.32, 0.45, p), 0, 0);
-      rig.rightKnee.rotation.set(lerp(0.32, 0.45, p), 0, 0);
+      // Legs neatly tucked/bent slightly behind
+      rig.leftHip.rotation.set(lerp(0.06, 0.14, p), 0, 0.04);
+      rig.rightHip.rotation.set(lerp(0.06, 0.14, p), 0, -0.04);
+      rig.leftKnee.rotation.set(lerp(0.32, 0.48, p), 0, 0);
+      rig.rightKnee.rotation.set(lerp(0.32, 0.48, p), 0, 0);
       rig.leftFoot.rotation.set(0.35, 0, 0);
       rig.rightFoot.rotation.set(0.35, 0, 0);
 
-      // Wide overhand grip locked to bar
-      const gripX = 0.40;
-      _tL.set(gripX, barY - 0.04, 0);
-      _tR.set(-gripX, barY - 0.04, 0);
-      // Elbows drive wide & down (slight forward angle in frontal plane)
-      _pL.set(gripX + 0.42, pelvisY + 0.25, 0.28);
-      _pR.set(-gripX - 0.42, pelvisY + 0.25, 0.28);
+      // Wide overhand grip locked to bar at z = 0
+      const gripX = 0.38;
+      _tL.set(gripX, barY - 0.03, 0);
+      _tR.set(-gripX, barY - 0.03, 0);
+      // Elbows drive wide & down
+      _pL.set(gripX + 0.42, pelvisY + 0.28, 0.12);
+      _pR.set(-gripX - 0.42, pelvisY + 0.28, 0.12);
 
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
@@ -469,21 +465,17 @@ export const EXERCISE_ANIMATIONS = {
      ========================================================================= */
   inverted_row: {
     order: 'up-first',
-    camera: { pos: [2.18, 1.15, 1.62], target: [0.0, 0.55, 0.24] },
+    camera: { pos: [2.18, 1.15, 1.62], target: [0.0, 0.55, 0.20] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = arms straight below bar, 1 = chest pulled up to bar
+      const p = phaseInfo.progress; // 0 = arms straight below bar, 1 = chest pulled up under bar (head clears past bar!)
       props.lowBar.visible = true;
 
       const barY = RIG_DIMS.BAR_LOW_Y;
-      // Heels anchored on floor in front of bar so chest centers cleanly under bar
-      const heelZ = 1.18;
+      // Heels anchored at z = 1.16 so sternum/chest sits directly under bar while head clears safely past bar in -Z!
+      const heelZ = 1.16;
       const heelY = 0.06;
-      // Straight supine-plank body angle pivots around heels!
-      // At bottom (p=0): shallower angle ~16° above horizontal; at top (p=1): ~37°!
-      const elevAngle = lerp(0.28, 0.64, p);
-      // Local +Y (head) points toward -Z and +Y:
-      // Rotating pelvis by rx = -(PI/2 - elevAngle) makes body face UP (+Y) with head toward -Z!
-      const pelvisDist = 0.90;
+      const elevAngle = lerp(0.28, 0.54, p);
+      const pelvisDist = 0.88;
       rig.pelvis.position.set(
         0,
         heelY + pelvisDist * Math.sin(elevAngle),
@@ -493,8 +485,8 @@ export const EXERCISE_ANIMATIONS = {
 
       // Rigid core, slight upper-back squeeze at top
       rig.spineLower.rotation.set(0, 0, 0);
-      rig.spineUpper.rotation.set(lerp(0.02, -0.08, p), 0, 0);
-      rig.neck.rotation.set(0.18, 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.02, -0.06, p), 0, 0);
+      rig.neck.rotation.set(0.14, 0, 0);
 
       // Straight legs with heels digging in
       rig.leftHip.rotation.set(0, 0, 0.04);
@@ -518,23 +510,24 @@ export const EXERCISE_ANIMATIONS = {
   },
 
   /* =========================================================================
-     7. CLOSE-GRIP CHIN-UP (Supinated close grip, chin/chest over bar)
+     7. CLOSE-GRIP CHIN-UP (Supinated close grip, chin/chest over bar, zero clipping)
      ========================================================================= */
   chinup_close: {
     order: 'up-first',
-    camera: { pos: [1.75, 1.62, 2.42], target: [0.0, 1.38, 0.0] },
+    camera: { pos: [1.75, 1.72, 2.35], target: [0.0, 1.62, -0.10] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = hanging, 1 = chin over bar
+      const p = phaseInfo.progress; // 0 = full hang locked to bar, 1 = chin cleanly over & behind bar
       props.pullupBar.visible = true;
 
       const barY = RIG_DIMS.BAR_HIGH_Y;
-      const pelvisY = lerp(0.95, 1.48, p);
-      const pelvisZ = lerp(0.02, -0.08, p);
+      // Keep body cleanly behind z = 0 bar plane so head never intersects bar
+      const pelvisY = lerp(1.19, 1.65, p);
+      const pelvisZ = lerp(-0.12, -0.24, p);
       rig.pelvis.position.set(0, pelvisY, pelvisZ);
-      rig.pelvis.rotation.set(lerp(0.0, -0.08, p), 0, 0);
+      rig.pelvis.rotation.set(lerp(-0.02, -0.09, p), 0, 0);
 
-      rig.spineUpper.rotation.set(lerp(0.03, -0.14, p), 0, 0);
-      rig.neck.rotation.set(-0.10, 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.02, -0.08, p), 0, 0);
+      rig.neck.rotation.set(-0.06, 0, 0);
 
       // Legs relaxed slightly tucked
       rig.leftHip.rotation.set(0.10, 0, 0.03);
@@ -546,11 +539,11 @@ export const EXERCISE_ANIMATIONS = {
 
       // Close supinated grip locked on bar
       const gripX = 0.17;
-      _tL.set(gripX, barY - 0.04, 0);
-      _tR.set(-gripX, barY - 0.04, 0);
+      _tL.set(gripX, barY - 0.03, 0);
+      _tR.set(-gripX, barY - 0.03, 0);
       // Elbows drive tightly DOWN and FORWARD in front of torso
-      _pL.set(gripX + 0.08, pelvisY + 0.18, 0.65);
-      _pR.set(-gripX - 0.08, pelvisY + 0.18, 0.65);
+      _pL.set(gripX + 0.08, pelvisY + 0.22, 0.55);
+      _pR.set(-gripX - 0.08, pelvisY + 0.22, 0.55);
 
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
@@ -1210,36 +1203,36 @@ export const EXERCISE_ANIMATIONS = {
      ========================================================================= */
   dead_hang: {
     order: 'iso',
-    camera: { pos: [1.65, 1.48, 2.55], target: [0.0, 1.24, 0.0] },
+    camera: { pos: [1.65, 1.60, 2.55], target: [0.0, 1.42, 0.0] },
     animate(rig, props, t, phaseInfo) {
       props.pullupBar.visible = true;
-      const sway = Math.sin(phaseInfo.elapsed * 1.45) * 0.022;
+      const sway = Math.sin(phaseInfo.elapsed * 1.45) * 0.018;
       const breath = Math.sin(phaseInfo.elapsed * 1.9);
 
       const barY = RIG_DIMS.BAR_HIGH_Y;
-      // Passive decompression: shoulders elevate slightly (+0.03m) so body hangs long!
+      // Passive decompression: shoulders relax UPWARD (+0.032m), pelvisY = 1.15m so hands lock cleanly onto bar!
       rig.leftShoulder.position.y = rig.leftShoulder.userData.restPos.y + 0.032;
       rig.rightShoulder.position.y = rig.rightShoulder.userData.restPos.y + 0.032;
 
-      rig.pelvis.position.set(0, 0.96, sway * 0.8);
+      rig.pelvis.position.set(0, 1.15, -0.04 + sway * 0.6);
       rig.pelvis.rotation.set(sway, 0, 0);
       rig.spineUpper.rotation.set(0.02 + breath * 0.012, 0, 0);
       rig.neck.rotation.set(0.06, 0, 0);
 
       // Relaxed straight legs hovering cleanly above floor
-      rig.leftHip.rotation.set(0.04 + sway * 0.8, 0, 0.03);
-      rig.rightHip.rotation.set(0.04 + sway * 0.8, 0, -0.03);
+      rig.leftHip.rotation.set(0.04 + sway * 0.6, 0, 0.03);
+      rig.rightHip.rotation.set(0.04 + sway * 0.6, 0, -0.03);
       rig.leftKnee.rotation.set(0.08, 0, 0);
       rig.rightKnee.rotation.set(0.08, 0, 0);
       rig.leftFoot.rotation.set(0.45, 0, 0);
       rig.rightFoot.rotation.set(0.45, 0, 0);
 
-      // Shoulder-width overhand grip locked to high bar
+      // Shoulder-width overhand grip locked squarely to high bar
       const gripX = 0.25;
-      _tL.set(gripX, barY - 0.04, 0);
-      _tR.set(-gripX, barY - 0.04, 0);
-      _pL.set(gripX + 0.15, 1.65, 0.35);
-      _pR.set(-gripX - 0.15, 1.65, 0.35);
+      _tL.set(gripX, barY - 0.03, 0);
+      _tR.set(-gripX, barY - 0.03, 0);
+      _pL.set(gripX + 0.14, 1.78, 0.30);
+      _pR.set(-gripX - 0.14, 1.78, 0.30);
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
     },

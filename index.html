@@ -39,7 +39,10 @@
           </div>
 
           <div class="header-actions">
-            <button id="btn-open-log-history" class="icon-btn" title="שיאים ולוגים" aria-label="שיאים ולוגים">
+            <button id="btn-export-all" class="icon-btn" title="ייצוא דוח מלא לסוכן/קריאה" aria-label="ייצוא דוח מלא">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </button>
+            <button id="btn-open-log-history" class="icon-btn" title="שיאים, Overload והיסטוריה" aria-label="שיאים והיסטוריה">
               <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
             </button>
             <button id="btn-theme-toggle" class="theme-toggle-btn" title="החלף מצב בהיר/כהה" aria-label="החלף מצב תצוגה">
@@ -184,43 +187,59 @@
           <!-- Ultra-short 3 Form Cues (Zero wall of text) -->
           <div class="cues-row" id="active-cues-row"></div>
 
+          <!-- Progressive Overload Level-Up Banner (shown when ready to advance) -->
+          <div class="overload-ready-bar is-hidden" id="overload-ready-bar">
+            <span id="overload-ready-text">⬆️ סגרת את הטווח הגבוה! מוכן לעלות שלב</span>
+            <button id="btn-advance-stage" class="text-mini-btn" type="button">עלה שלב</button>
+          </div>
+
           <!-- Optional Extra Left Set Banner -->
           <div class="left-extra-bar is-hidden" id="left-extra-bar">
             <span>⚡ <strong>חוק שמאל קודם:</strong> מתחילים בשמאל + סט אקסטרה לצד שמאל בסיום</span>
             <button id="btn-toggle-extra-left" class="text-mini-btn" type="button">שמאל=ימין (כבה)</button>
           </div>
 
-          <!-- Inline Reps / Hold Quick Adjuster (only for recording actual set cleanly) -->
+          <!-- Inline Reps / Hold Quick Adjuster (pre-filled with HIGH end of range) -->
           <div class="set-recorder-row" id="set-recorder-row">
             <span class="recorder-label" id="recorder-label">בוצע בסט זה:</span>
             <div class="stepper">
               <button id="btn-rep-minus" class="stepper-btn" type="button" aria-label="הפחת">−</button>
-              <span id="active-rep-val" class="stepper-val">12</span>
+              <span id="active-rep-val" class="stepper-val">15</span>
               <button id="btn-rep-plus" class="stepper-btn" type="button" aria-label="הוסף">+</button>
             </div>
-            <button id="btn-toggle-safety" class="safety-info-btn" type="button" title="דגש בטיחות והתקדמות">ℹ דגש והתקדמות</button>
+            <button id="btn-toggle-safety" class="safety-info-btn" type="button" title="בטיחות ושלבי Overload">ℹ בטיחות ושלב</button>
           </div>
           <div class="safety-drawer is-hidden" id="safety-drawer"></div>
         </section>
       </main>
 
+      <!-- INLINE REST TIMER PRESET PICKER (Opens on tapping timer / edit pill) -->
+      <div id="rest-picker-bar" class="rest-picker-bar is-hidden" aria-label="בחירת זמן מנוחה לתרגיל זה">
+        <div class="rest-picker-head">
+          <span id="rest-picker-title">זמן מנוחה לתרגיל זה (נשמר אוטומטית):</span>
+          <button id="btn-rest-reset" class="text-mini-btn is-hidden" type="button">איפוס למומלץ</button>
+        </div>
+        <div class="rest-presets-row" id="rest-presets-row"></div>
+      </div>
+
       <!-- BOTTOM ACTION DOCK: CIRCULAR REST/HOLD TIMER + BIG THUMB CTA -->
       <footer class="active-action-dock">
-        <div class="timer-ring-box" id="timer-ring-box">
+        <div class="timer-ring-box" id="timer-ring-box" title="לחץ לעריכת זמן מנוחה או הפעלה">
           <svg class="timer-svg" viewBox="0 0 64 64" aria-hidden="true">
             <circle class="timer-track-ring" cx="32" cy="32" r="27"></circle>
             <circle class="timer-progress-ring" id="timer-progress-ring" cx="32" cy="32" r="27"></circle>
           </svg>
           <div class="timer-center-text">
             <span class="timer-digits" id="timer-digits">01:30</span>
-            <span class="timer-sub" id="timer-sub">מנוחה</span>
+            <span class="timer-sub" id="timer-sub">מנוחה ✎</span>
           </div>
         </div>
 
         <div class="dock-right-controls">
-          <div class="timer-quick-actions is-hidden" id="timer-quick-actions">
-            <button id="btn-timer-add15" class="timer-mini-btn" type="button">+15 שנ׳</button>
-            <button id="btn-timer-skip" class="timer-mini-btn" type="button">דלג מנוחה</button>
+          <div class="timer-quick-actions" id="timer-quick-actions">
+            <button id="btn-toggle-rest-picker" class="timer-mini-btn" type="button">⏱ ערוך מנוחה</button>
+            <button id="btn-timer-add15" class="timer-mini-btn is-hidden" type="button">+15 שנ׳</button>
+            <button id="btn-timer-skip" class="timer-mini-btn is-hidden" type="button">דלג מנוחה</button>
           </div>
           <button id="btn-complete-set" class="primary-cta-btn active-done-btn" type="button">
             <span id="btn-complete-label">סיימתי סט 1</span>
@@ -236,25 +255,51 @@
           <h2 id="summary-title">כל הכבוד! האימון הושלם</h2>
           <button class="icon-btn icon-btn-sm modal-close-btn" data-close-modal="modal-summary" type="button" aria-label="סגור">✕</button>
         </div>
+        <div id="summary-levelup-box" class="summary-levelup-box is-hidden"></div>
         <p class="modal-subtitle" id="summary-meta">לוג מוכן להדבקה ישירה ל-Gemini (ניתן לערוך לפני העתקה):</p>
         <textarea id="gemini-log-output" class="log-textarea" rows="8" dir="rtl"></textarea>
         <div class="modal-actions">
           <button id="btn-copy-log" class="primary-cta-btn" type="button">📋 העתק לוג ל-Gemini</button>
+          <button id="btn-summary-export-full" class="secondary-btn" type="button">📤 ייצא דוח נתונים מלא (כל האימונים)</button>
           <button class="secondary-btn modal-close-btn" data-close-modal="modal-summary" type="button">חזרה לתכנית</button>
         </div>
       </div>
     </div>
 
-    <!-- ==================== MODAL: PROGRESS & RECORDS ==================== -->
+    <!-- ==================== MODAL: PROGRESS, OVERLOAD & RECORDS ==================== -->
     <div id="modal-history" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="history-title">
       <div class="modal-card">
         <div class="modal-header">
-          <h2 id="history-title">9 העוגנים והיסטוריית אימונים</h2>
+          <h2 id="history-title">זיכרון Overload, שיאים והיסטוריה</h2>
           <button class="icon-btn icon-btn-sm modal-close-btn" data-close-modal="modal-history" type="button" aria-label="סגור">✕</button>
+        </div>
+        <div class="export-banner-actions">
+          <button id="btn-history-open-export" class="primary-cta-btn export-cta-compact" type="button">📤 ייצוא כל הנתונים (לסוכן / לקריאה)</button>
         </div>
         <div class="history-content" id="history-content"></div>
         <div class="modal-actions">
           <button class="secondary-btn modal-close-btn" data-close-modal="modal-history" type="button">סגור</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: FULL DATA EXPORT & BACKUP ==================== -->
+    <div id="modal-export" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="export-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="export-title">ייצוא כל הנתונים (לסוכן או לקריאה)</h2>
+          <button class="icon-btn icon-btn-sm modal-close-btn" data-close-modal="modal-export" type="button" aria-label="סגור">✕</button>
+        </div>
+        <p class="modal-subtitle">כולל כל האימונים שהושלמו, שלבי ה-Progressive Overload, השיאים וזמני המנוחה המותאמים שלך:</p>
+        <textarea id="full-export-output" class="log-textarea" rows="11" dir="rtl" readonly></textarea>
+        <div class="modal-actions">
+          <button id="btn-copy-full-export" class="primary-cta-btn" type="button">📋 העתק דוח מלא (להדבקה לסוכן)</button>
+          <div class="export-row-2">
+            <button id="btn-download-md" class="secondary-btn" type="button">⬇ הורד דוח (.md)</button>
+            <button id="btn-download-json" class="secondary-btn" type="button">💾 גיבוי (.json)</button>
+          </div>
+          <label class="secondary-btn import-file-label" for="input-import-json">📂 שחזור מגיבוי (.json)</label>
+          <input id="input-import-json" type="file" accept=".json,application/json" class="is-hidden" />
         </div>
       </div>
     </div>
