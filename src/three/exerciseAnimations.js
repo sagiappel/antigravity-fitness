@@ -508,34 +508,36 @@ export const EXERCISE_ANIMATIONS = {
 
   /* =========================================================================
      4. SEATED SINGLE-ARM OVERHEAD TRICEPS EXTENSION (props.bench + props.chairBack,
-        upper back flush against cushion, ribs down, deep stretch behind head)
+        upper back flush against cushion, ribs down, forearm folds cleanly behind
+        the CENTER of the head/neck with vertical dumbbell orientation!)
      ========================================================================= */
   overhead_triceps_single: {
     order: 'down-first',
-    camera: { pos: [1.74, 1.56, -1.36], target: [0.06, 1.00, -0.06] },
+    camera: { pos: [1.68, 1.46, -1.58], target: [0.02, 1.06, -0.08] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = arm extended overhead, 1 = deep 132° stretch behind head
+      const p = phaseInfo.progress; // 0 = arm extended overhead, 1 = deep behind-head center stretch
       props.bench.visible = true;
       props.bench.position.set(0, 0, -0.06);
       props.bench.scale.set(1.0, 1.0, 0.62);
       if (props.chairBack) {
         props.chairBack.visible = true;
-        props.chairBack.position.set(0, 0, -0.22);
+        props.chairBack.position.set(0, 0, -0.24);
+        props.chairBack.scale.set(1.0, 0.84, 1.0); // Utility low-backrest stops at mid-back for full behind-neck clearance
       }
       props.leftDumbbell.visible = true;
 
-      // Seated upright with upper back pressed flush against backrest (cushion front z = -0.175)
-      rig.pelvis.position.set(0, 0.51, -0.07);
-      rig.pelvis.rotation.set(-0.04, 0, 0); // Matches ergonomic backrest angle; zero lumbar arch!
+      // Seated upright with upper back pressed flush against backrest (ribs knitted down)
+      rig.pelvis.position.set(0, 0.51, -0.08);
+      rig.pelvis.rotation.set(-0.04, 0, 0);
       rig.spineLower.rotation.set(0.0, 0, 0);
-      rig.spineUpper.rotation.set(-0.01, 0, 0); // Ribs knitted down
-      rig.neck.rotation.set(0.06, 0, 0);
+      rig.spineUpper.rotation.set(-0.01, 0, 0);
+      rig.neck.rotation.set(0.05, 0, 0);
 
-      // Quiet stabilized upward-rotated left scapula (no shrugging during stretch)
-      setScapula(rig, 0.006, 0.010, -0.010, 'left');
-      setScapula(rig, 0, -0.012, -0.008, 'right');
+      // Quiet stabilized scapulae (zero shrugging during stretch)
+      setScapula(rig, 0.004, 0.008, -0.006, 'left');
+      setScapula(rig, 0, -0.010, -0.006, 'right');
 
-      // Legs seated 90° with stable tripod feet flat on floor
+      // Legs seated 90° with stable feet flat on floor
       rig.leftHip.rotation.set(-1.51, 0, 0.10);
       rig.rightHip.rotation.set(-1.51, 0, -0.10);
       rig.leftKnee.rotation.set(1.55, 0, 0);
@@ -543,21 +545,40 @@ export const EXERCISE_ANIMATIONS = {
       rig.leftFoot.rotation.set(0, 0, 0);
       rig.rightFoot.rotation.set(0, 0, 0);
 
-      // Left humerus locked stationary overhead beside ear with clean scapular-plane lateral clearance
-      // Zero skull/ear/backrest clipping at deep 132° elbow flexion!
-      rig.leftShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(-2.96, 0.14, 0.17);
-      rig.leftElbow.rotation.set(lerp(-0.16, -2.24, p), 0, 0);
-      rig.leftHand.rotation.set(0.08 * p, 0, 0);
-      props.leftDumbbell.rotation.set(0, 0, Math.PI / 2);
+      // Exact world-space circular arc for the working LEFT forearm around a stationary overhead elbow!
+      // Shoulder is at (~0.205, 1.00, -0.09). Elbow stays locked high beside left ear at (~0.17, 1.29, -0.05).
+      // Forearm (L2 = 0.26) swings smoothly in an arc BEHIND THE CENTER OF THE HEAD (from overhead down behind neck)!
+      const elbowX = 0.165;
+      const elbowY = 1.29;
+      const elbowZ = -0.055;
+      const arcAngle = lerp(0.14, 2.28, p); // ~8° overhead -> ~130° deep stretch behind center of neck!
+      const forearmR = RIG_DIMS.FOREARM;
 
-      // Right hand lightly bracing left ribs (proprioceptive rib-down stability cue)
-      rig.rightShoulder.rotation.order = 'XZY';
-      rig.rightShoulder.rotation.set(-0.34, -0.58, -0.16);
-      rig.rightElbow.rotation.set(-1.38, 0, 0);
+      // Medially angled plane (~24° inward toward spine midline) so wrist & dumbbell drop behind CENTER of head!
+      const sinA = Math.sin(arcAngle);
+      const cosA = Math.cos(arcAngle);
+      const handX = elbowX - 0.145 * sinA; // Sweeps smoothly inward toward x ≈ +0.02 (center behind head!)
+      const handY = elbowY + forearmR * cosA; // 1.54m overhead -> 1.12m cleanly behind neck/skull!
+      const handZ = elbowZ - forearmR * sinA * 0.88; // Cleanly behind head (z ≈ -0.22..-0.28)
+
+      _tL.set(handX, handY, handZ);
+      // Pole vector points UP & FORWARD so elbow stays locked pointing toward ceiling beside ear!
+      _pL.set(elbowX + 0.02, elbowY + 0.35, elbowZ + 0.45);
+      solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
+
+      // Neutral/hammer wrist & clean near-vertical dumbbell behind center of head/neck
+      rig.leftHand.rotation.set(0, 0, 0);
+      props.leftDumbbell.position.set(0, -RIG_DIMS.HAND_GRIP, 0.0);
+      props.leftDumbbell.rotation.set(lerp(Math.PI / 2, 0.05, p), 0, lerp(0, 0.35, p));
+
+      // Free RIGHT arm rests naturally on right thigh/lap (clean human posture, zero sideways waiter arm!)
+      _tR.set(-0.16, 0.60, 0.22);
+      _pR.set(-0.34, 0.76, -0.04);
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      rig.rightHand.rotation.set(-0.35, 0, 0);
 
       setHand(rig, 'left', 'grip');
-      setHand(rig, 'right', 'flat');
+      setHand(rig, 'right', 'neutral');
     },
   },
 
