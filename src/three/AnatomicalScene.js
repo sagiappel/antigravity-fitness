@@ -6,7 +6,7 @@ import {
   RIG_DIMS,
   resetRigAndProps,
   smoothstep,
-} from './exerciseAnimations.js';
+} from './exerciseAnimations.js?v=5';
 
 export const ALL_MUSCLE_IDS = [
   'upper_chest',

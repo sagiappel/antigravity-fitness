@@ -5,9 +5,9 @@ import {
   REST_PRESETS,
   WORKOUT_DAYS,
   getAdjustedDayExercises,
-} from './data/workouts.js';
+} from './data/workouts.js?v=5';
 import { renderMuscleThumbnailSVG } from './components/MuscleMiniMap.js';
-import { AnatomicalViewer } from './three/AnatomicalScene.js';
+import { AnatomicalViewer } from './three/AnatomicalScene.js?v=5';
 import { soundEngine } from './utils/audio.js';
 import {
   buildFullExportReport,

@@ -583,6 +583,73 @@ export const EXERCISE_ANIMATIONS = {
   },
 
   /* =========================================================================
+     4B. BODYWEIGHT SKULLCRUSHERS (Elevated block/bench triceps extension —
+         rigid plank leaning onto block edge, elbows tucked narrow, forehead
+         dives below hands into deep overhead long-head triceps stretch!)
+     ========================================================================= */
+  bodyweight_skullcrusher: {
+    order: 'down-first',
+    camera: { pos: [2.35, 1.24, 1.55], target: [0.0, 0.64, -0.42] },
+    animate(rig, props, t, phaseInfo) {
+      const p = phaseInfo.progress; // 0 = full straight-arm lockout, 1 = forehead cleanly UNDER bar in deep overhead triceps stretch!
+      props.mat.visible = true;
+      props.mat.position.set(0, 0.008, -0.65);
+      props.lowBar.visible = true; // Clean waist-high bar (y = 0.92, z = 0) so forehead passes cleanly UNDER hands with zero clipping!
+
+      const barY = RIG_DIMS.BAR_LOW_Y; // 0.92m
+      // Feet anchored firmly on mat behind bar; rigid plank pivots around balls of feet!
+      const toeZ = -1.48;
+      const toeY = 0.06;
+      const pelvisDist = 0.88;
+      // Top (p=0): shoulder dist to bar = 0.534m (straight lockout); Bottom (p=1): head at y = 0.66m (26cm cleanly under bar!)
+      const bodyPitch = lerp(0.78, 1.16, p);
+      const sinP = Math.sin(bodyPitch);
+      const cosP = Math.cos(bodyPitch);
+
+      rig.pelvis.position.set(
+        0,
+        toeY + pelvisDist * cosP,
+        toeZ + pelvisDist * sinP
+      );
+      rig.pelvis.rotation.set(bodyPitch, 0, 0);
+
+      // Rigid locked plank core (zero lumbar sag!)
+      rig.spineLower.rotation.set(-0.02, 0, 0);
+      rig.spineUpper.rotation.set(-0.02, 0, 0);
+      rig.neck.rotation.set(lerp(-0.14, -0.05, p), 0, 0);
+      rig.head.rotation.set(-0.04, 0, 0);
+
+      // Stable scapulae
+      setScapula(rig, 0, -0.010, lerp(0.014, -0.008, p), 'both');
+
+      // Straight locked legs onto balls of feet with bent toes
+      rig.leftHip.rotation.set(0.02, 0, 0.03);
+      rig.rightHip.rotation.set(0.02, 0, -0.03);
+      rig.leftKnee.rotation.set(0.03, 0, 0);
+      rig.rightKnee.rotation.set(0.03, 0, 0);
+      rig.leftFoot.rotation.set(lerp(0.68, 0.92, p), 0, 0);
+      rig.rightFoot.rotation.set(lerp(0.68, 0.92, p), 0, 0);
+      setToes(rig, -0.85, -0.85);
+
+      // Shoulder-width narrow overhand grip locked firmly to elevated bar at z = 0, y = 0.92
+      const handX = 0.165;
+      _tL.set(handX, barY - 0.01, 0.0);
+      _tR.set(-handX, barY - 0.01, 0.0);
+
+      // Elbows stay TUCKED NARROW pointing forward-and-down (overhead past ears at bottom, zero flaring!)
+      _pL.set(handX + 0.03, lerp(0.84, 0.66, p), lerp(-0.18, 0.24, p));
+      _pR.set(-handX - 0.03, lerp(0.84, 0.66, p), lerp(-0.18, 0.24, p));
+
+      solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+
+      rig.leftHand.rotation.set(0.15, 0, 0);
+      rig.rightHand.rotation.set(0.15, 0, 0);
+      setHand(rig, 'both', 'grip');
+    },
+  },
+
+  /* =========================================================================
      5. OVERHAND PULL-UP (TRUE 2-stage pull: 0..15% pure scapular depression
         before elbow bend, torso cleanly behind z=0 bar, hands 100% locked!)
      ========================================================================= */
