@@ -16,6 +16,7 @@ const _vZ = new THREE.Vector3();
 const _mat4 = new THREE.Matrix4();
 const _invParentMat = new THREE.Matrix4();
 const _quat = new THREE.Quaternion();
+const _qParent = new THREE.Quaternion();
 
 // Segment lengths matching AnatomicalScene.js rig construction
 export const RIG_DIMS = {
@@ -64,6 +65,9 @@ export function resetRigAndProps(rig, props) {
   rig.pelvis.position.set(0, RIG_DIMS.PELVIS_STAND_Y, 0);
   rig.pelvis.rotation.set(0, 0, 0);
 
+  if (rig.leftToes) rig.leftToes.rotation.set(0, 0, 0);
+  if (rig.rightToes) rig.rightToes.rotation.set(0, 0, 0);
+
   // Reset props to hidden & default transforms
   if (props) {
     if (props.bench) {
@@ -96,6 +100,24 @@ export function resetRigAndProps(rig, props) {
       props.mat.visible = false;
       props.mat.position.set(0, 0.008, 0);
       props.mat.rotation.set(0, 0, 0);
+    }
+    if (props.doorPost) {
+      props.doorPost.visible = false;
+      props.doorPost.position.set(-0.52, 0, 0);
+      props.doorPost.rotation.set(0, 0, 0);
+      props.doorPost.scale.set(1, 1, 1);
+    }
+    if (props.chairBack) {
+      props.chairBack.visible = false;
+      props.chairBack.position.set(0, 0, -0.22);
+      props.chairBack.rotation.set(0, 0, 0);
+      props.chairBack.scale.set(1, 1, 1);
+    }
+    if (props.lowStep) {
+      props.lowStep.visible = false;
+      props.lowStep.position.set(0, 0, 0);
+      props.lowStep.rotation.set(0, 0, 0);
+      props.lowStep.scale.set(1, 1, 1);
     }
     if (props.leftDumbbell) {
       props.leftDumbbell.visible = false;
@@ -208,6 +230,63 @@ function keepFootFlatWorld(footJoint, targetPitch = 0) {
   footJoint.rotation.set(targetPitch, 0, 0);
 }
 
+/**
+ * Symmetrical or single-side scapular girdle translation relative to userData.restPos.
+ * @param {object} rig
+ * @param {number} outX  - +widens laterally, -pinches medially toward spine
+ * @param {number} upY   - +elevates toward ears, -depresses away from ears
+ * @param {number} fwdZ  - +protracts anteriorly, -retracts posteriorly
+ * @param {'both'|'left'|'right'} side
+ */
+function setScapula(rig, outX = 0, upY = 0, fwdZ = 0, side = 'both') {
+  if ((side === 'both' || side === 'left') && rig.leftShoulder?.userData?.restPos) {
+    const r = rig.leftShoulder.userData.restPos;
+    rig.leftShoulder.position.set(r.x + outX, r.y + upY, r.z + fwdZ);
+  }
+  if ((side === 'both' || side === 'right') && rig.rightShoulder?.userData?.restPos) {
+    const r = rig.rightShoulder.userData.restPos;
+    rig.rightShoulder.position.set(r.x - outX, r.y + upY, r.z + fwdZ);
+  }
+}
+
+function setHand(rig, side, mode) {
+  if (rig && typeof rig.setHandPose === 'function') {
+    rig.setHandPose(side, mode);
+  }
+}
+
+function setToes(rig, leftPitch = 0, rightPitch = leftPitch) {
+  if (rig.leftToes) rig.leftToes.rotation.set(leftPitch, 0, 0);
+  if (rig.rightToes) rig.rightToes.rotation.set(rightPitch, 0, 0);
+}
+
+/**
+ * Locks a hand 100% flat onto the studio floor (palm facing -Y world, back of hand +Y world,
+ * fingers pointing along (fwdX, 0, fwdZ), thumb pointing medially), immune to elbow bend angle.
+ * @param {THREE.Object3D} handJoint
+ * @param {1|-1} side  +1 for left hand (palm faces local -X), -1 for right hand (palm faces local +X)
+ * @param {number} fwdX
+ * @param {number} fwdZ
+ */
+function alignHandFlatOnFloor(handJoint, side, fwdX = 0, fwdZ = 1) {
+  const parent = handJoint.parent;
+  if (!parent) return;
+  parent.updateWorldMatrix(true, false);
+  parent.getWorldQuaternion(_qParent);
+
+  // Hand local -Y = fingertips => local +Y = -forward
+  _vY.set(-fwdX, 0, -fwdZ).normalize();
+  // Palm inner face is local -side*X => pointing DOWN (-Y world) => local +X = (0, side, 0)
+  _vX.set(0, side, 0);
+  // Right-handed Z = X × Y (places thumb medially for both left and right hands!)
+  _vZ.crossVectors(_vX, _vY).normalize();
+  _vX.crossVectors(_vY, _vZ).normalize();
+
+  _mat4.makeBasis(_vX, _vY, _vZ);
+  _quat.setFromRotationMatrix(_mat4);
+  handJoint.quaternion.copy(_qParent).invert().multiply(_quat);
+}
+
 // Scratch targets for IK inside animations
 const _tL = new THREE.Vector3();
 const _tR = new THREE.Vector3();
@@ -215,7 +294,7 @@ const _pL = new THREE.Vector3();
 const _pR = new THREE.Vector3();
 
 /**
- * All 23 anatomically faithful exercise animations.
+ * All 23 biomechanically faithful exercise animations.
  * Each entry exposes:
  * - order: 'down-first' | 'up-first' | 'iso'
  * - camera: { pos: [x,y,z], target: [x,y,z] }
@@ -223,259 +302,343 @@ const _pR = new THREE.Vector3();
  */
 export const EXERCISE_ANIMATIONS = {
   /* =========================================================================
-     1. DECLINE PUSH-UP (Feet elevated on bench, hands on floor, elbows ~45°)
+     1. DECLINE PUSH-UP (~22-24° decline on bench, 45° elbows, flat palms,
+        dorsiflexed toes on bench edge, scapular protraction -> retraction)
      ========================================================================= */
   decline_pushup: {
     order: 'down-first',
-    camera: { pos: [2.15, 1.08, 1.55], target: [0.0, 0.36, -0.05] },
+    camera: { pos: [2.55, 1.22, 1.92], target: [0.0, 0.38, -0.05] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = top lockout, 1 = chest low near floor
+      const p = phaseInfo.progress; // 0 = top lockout (protracted), 1 = chest ~8cm off mat
+      const breath = Math.sin(phaseInfo.elapsed * 2.0) * 0.004;
+
+      // Bench behind body (top flush at y = 0.54m for authentic ~22-24° decline angle)
       props.bench.visible = true;
-      props.bench.position.set(0, 0, -1.02);
-      props.bench.scale.set(1.15, 1.14, 0.52);
+      props.bench.position.set(0, 0, -1.10);
+      props.bench.scale.set(1.06, 1.23, 0.56);
 
-      // Pivot body cleanly around toe contact on front edge of elevated bench
-      const toeZ = -0.78;
-      const toeY = 0.56;
-      const bodyPitch = lerp(1.50, 1.72, p); // Safe decline (~15-20°) — chest & head stay cleanly above floor
-      const pelvisDistFromToes = 0.90;
+      // Floor mat cleanly beneath hands & chest
+      props.mat.visible = true;
+      props.mat.position.set(0, 0.008, 0.22);
 
-      // Vector from toes up along straight legs toward pelvis
-      const sinP = Math.sin(bodyPitch);
-      const cosP = Math.cos(bodyPitch);
+      // Rigid plank pivoting around metatarsal contact on bench front edge (y = 0.54)
+      // Ankles sit ~0.11m above bench top as feet stand vertically on flexed toes
+      const ankleZ = -0.85;
+      const ankleY = 0.65;
+      // Pitch past horizontal (PI/2 = 1.571): 1.63 (~3.5° at full lockout) -> 1.90 (~19° head-down decline at bottom)
+      const bodyPitch = lerp(1.63, 1.90, p);
+      const pelvisDist = 0.87;
+
       rig.pelvis.position.set(
         0,
-        toeY + pelvisDistFromToes * cosP,
-        toeZ + pelvisDistFromToes * sinP
+        ankleY + pelvisDist * Math.cos(bodyPitch) + breath,
+        ankleZ + pelvisDist * Math.sin(bodyPitch)
       );
       rig.pelvis.rotation.set(bodyPitch, 0, 0);
 
-      // Slight core brace & proud chest
+      // Rigid core with slight 5° posterior pelvic tilt (zero lumbar sag)
       rig.spineLower.rotation.set(-0.04, 0, 0);
-      rig.spineUpper.rotation.set(-0.03, 0, 0);
-      rig.neck.rotation.set(-0.28, 0, 0); // Eyes looking slightly forward of hands
-      rig.head.rotation.set(-0.12, 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.03, -0.04, p), 0, 0);
+      rig.neck.rotation.set(-0.22, 0, 0); // Neutral gaze ~30cm ahead of hands
+      rig.head.rotation.set(-0.06, 0, 0);
 
-      // Straight legs locked onto bench edge
-      rig.leftHip.rotation.set(0.03, 0, 0.03);
-      rig.rightHip.rotation.set(0.03, 0, -0.03);
-      rig.leftKnee.rotation.set(0.06, 0, 0);
-      rig.rightKnee.rotation.set(0.06, 0, 0);
-      rig.leftFoot.rotation.set(0.95, 0, 0); // Toes tucked onto bench
-      rig.rightFoot.rotation.set(0.95, 0, 0);
+      // Scapular coupling: subtle protraction at top lockout -> smooth retraction at bottom
+      setScapula(rig, lerp(0.008, -0.012, p), lerp(-0.010, -0.016, p), lerp(0.022, -0.022, p));
 
-      // Lock hands onto floor with 45° elbow tuck/flare
-      const handY = 0.04;
-      const handZ = 0.56;
+      // Straight locked legs with dorsiflexed toes planted solidly on bench top
+      rig.leftHip.rotation.set(0.02, 0, 0.03);
+      rig.rightHip.rotation.set(0.02, 0, -0.03);
+      rig.leftKnee.rotation.set(0.04, 0, 0);
+      rig.rightKnee.rotation.set(0.04, 0, 0);
+      rig.leftFoot.rotation.set(lerp(0.02, -0.22, p), 0, 0);
+      rig.rightFoot.rotation.set(lerp(0.02, -0.22, p), 0, 0);
+      setToes(rig, -0.92, -0.92); // Toes bent cleanly flat onto bench surface!
+
+      // Flat palms planted cleanly under shoulders with athletic vertical forearms & 45° elbow arrow
+      const handY = 0.038;
+      const handZ = 0.50;
       const handX = 0.27;
 
       _tL.set(handX, handY, handZ);
       _tR.set(-handX, handY, handZ);
-      // Poles point outward & back toward hips (~45° elbow angle!)
-      _pL.set(handX + 0.52, 0.45, handZ - 0.58);
-      _pR.set(-handX - 0.52, 0.45, handZ - 0.58);
+      // Raised poles keep forearms athletic/vertical while maintaining 45° elbow-to-torso tuck
+      _pL.set(handX + 0.34, 0.72, handZ - 0.52);
+      _pR.set(-handX - 0.34, 0.72, handZ - 0.52);
 
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
 
-      // Hands flat on floor
-      rig.leftHand.rotation.set(-1.1, 0, 0);
-      rig.rightHand.rotation.set(-1.1, 0, 0);
+      // Exact world-space flat palms pointing forward (+Z) with ~10° natural external turnout!
+      alignHandFlatOnFloor(rig.leftHand, 1, 0.16, 0.987);
+      alignHandFlatOnFloor(rig.rightHand, -1, -0.16, 0.987);
+      setHand(rig, 'both', 'flat');
     },
   },
 
   /* =========================================================================
-     2. PIKE PUSH-UP (Inverted V, hips high, diving head forward past hands)
+     2. PIKE PUSH-UP (True equilateral tripod arc: head dives ahead of hands,
+        nearly-straight ~15-25° Pike legs, vertical forearms, flat palms,
+        top scapular elevation!)
      ========================================================================= */
   pike_pushup: {
     order: 'down-first',
-    camera: { pos: [2.15, 1.15, 1.45], target: [0.0, 0.52, 0.04] },
+    camera: { pos: [2.55, 1.30, 1.85], target: [0.0, 0.56, 0.0] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = pressed tall, 1 = head diving forward/down past hands
+      const p = phaseInfo.progress; // 0 = tall elevated lockout, 1 = forward tripod apex
 
-      // Inverted V: hips high, diving forward/down while keeping head safely clear of floor (~14cm)
-      const hipY = lerp(0.96, 0.85, p);
-      const hipZ = lerp(-0.14, 0.04, p);
+      props.mat.visible = true;
+      props.mat.position.set(0, 0.008, 0.0);
+
+      // High-hip inverted-V geometry keeping hip-to-ankle ~0.83-0.848m -> authentic straight Pike legs!
+      // Crown dives ~25cm AHEAD of fingertips hovering ~14cm cleanly above mat!
+      const hipY = lerp(0.93, 0.83, p);
+      const hipZ = lerp(-0.22, -0.04, p);
+      const torsoPitch = lerp(2.38, 2.52, p);
+
       rig.pelvis.position.set(0, hipY, hipZ);
-      // Torso pitched steeply downward (~125°-134° forward from vertical)
-      rig.pelvis.rotation.set(lerp(2.18, 2.33, p), 0, 0);
-      rig.spineLower.rotation.set(0.06, 0, 0);
-      rig.spineUpper.rotation.set(0.06, 0, 0);
-      rig.neck.rotation.set(-0.15, 0, 0);
+      rig.pelvis.rotation.set(torsoPitch, 0, 0);
+      rig.spineLower.rotation.set(0.02, 0, 0);
+      rig.spineUpper.rotation.set(0.02, 0, 0);
+      rig.neck.rotation.set(-0.10, 0, 0);
 
-      // Lock feet to floor behind hips
-      const footZ = -0.64;
-      const footY = 0.06;
-      _tL.set(0.15, footY, footZ);
-      _tR.set(-0.15, footY, footZ);
-      _pL.set(0.16, 0.48, footZ + 0.45);
-      _pR.set(-0.16, 0.48, footZ + 0.45);
+      // Calimove overhead lockout: active scapular ELEVATION at top (p=0) -> smooth glide down
+      setScapula(rig, 0, lerp(0.028, -0.010, p), lerp(0.008, -0.016, p));
+
+      // Feet high on balls of feet flush on mat; hip->ankle = 0.848m -> 0.834m (crisp 10°-16° Pike legs!)
+      const footZ = -0.52;
+      const ankleY = lerp(0.140, 0.155, p);
+      _tL.set(0.13, ankleY, footZ);
+      _tR.set(-0.13, ankleY, footZ);
+      _pL.set(0.13, 0.62, footZ + 0.55);
+      _pR.set(-0.13, 0.62, footZ + 0.55);
       solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
       solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
-      rig.leftFoot.rotation.set(0.55, 0, 0);
-      rig.rightFoot.rotation.set(0.55, 0, 0);
 
-      // Lock hands to floor in front of hips
-      const handZ = 0.44;
-      const handY = 0.04;
-      const handX = 0.27;
+      // Ankles plantarflexed onto metatarsals with toes bent cleanly flat on mat
+      rig.leftFoot.rotation.set(lerp(0.68, 0.88, p), 0, 0);
+      rig.rightFoot.rotation.set(lerp(0.68, 0.88, p), 0, 0);
+      setToes(rig, -0.88, -0.88);
+
+      // Hands flat shoulder-width on mat; raised poles keep forearms vertical & elbows tucked ~40°
+      const handZ = 0.18;
+      const handY = 0.038;
+      const handX = 0.24;
       _tL.set(handX, handY, handZ);
       _tR.set(-handX, handY, handZ);
-      // Elbows track cleanly back and slightly out (~40°)
-      _pL.set(handX + 0.42, 0.36, handZ - 0.55);
-      _pR.set(-handX - 0.42, 0.36, handZ - 0.55);
+      _pL.set(handX + 0.28, 0.78, handZ - 0.52);
+      _pR.set(-handX - 0.28, 0.78, handZ - 0.52);
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
-      rig.leftHand.rotation.set(-0.9, 0, 0);
-      rig.rightHand.rotation.set(-0.9, 0, 0);
+
+      // Exact world-space flat palms pointing forward (+Z)!
+      alignHandFlatOnFloor(rig.leftHand, 1, 0.12, 0.992);
+      alignHandFlatOnFloor(rig.rightHand, -1, -0.12, 0.992);
+      setHand(rig, 'both', 'flat');
     },
   },
 
   /* =========================================================================
-     3. SINGLE-ARM LATERAL RAISE (Left-side focus, slight lean, 15° elbow bend)
+     3. LEANING SINGLE-ARM LATERAL RAISE (Right hand locked onto props.doorPost,
+        body leaned ~22° toward +X, working Left arm in +22° scapular plane,
+        neutral thumb, zero trap shrug!)
      ========================================================================= */
   lateral_raise_single: {
     order: 'up-first',
-    camera: { pos: [1.25, 1.28, 2.38], target: [0.16, 1.05, 0.0] },
+    camera: { pos: [0.60, 1.30, 3.05], target: [-0.04, 1.04, 0.0] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = arm at side, 1 = raised to shoulder height
+      const p = phaseInfo.progress; // 0 = loaded hanging stretch (~22° abd), 1 = shoulder height scaption
+      if (props.doorPost) {
+        props.doorPost.visible = true;
+        props.doorPost.position.set(-0.52, 0, 0);
+      }
       props.leftDumbbell.visible = true;
 
-      // Athletic standing stance with subtle lean toward working left side
-      rig.pelvis.position.set(0, RIG_DIMS.PELVIS_STAND_Y, 0);
-      rig.pelvis.rotation.set(0.06, 0, -0.05); // Slight hinge & lean
-      rig.spineLower.rotation.set(0.06, 0, -0.04);
-      rig.spineUpper.rotation.set(0.04, 0, -0.03);
-      rig.neck.rotation.set(-0.08, 0, 0.07);
+      // Rigid whole-body lean of ~22° (0.384 rad) toward +X away from doorPost!
+      // Eliminates the 0° dead zone so working left side delt starts under real tension.
+      const lean = 0.384;
+      const anklePivotX = -0.31;
+      const pelvisDist = 0.835;
 
-      // Soft athletic knees, feet grounded
-      rig.leftHip.rotation.set(-0.08, 0, 0.08);
-      rig.rightHip.rotation.set(-0.08, 0, -0.08);
-      rig.leftKnee.rotation.set(0.10, 0, 0);
-      rig.rightKnee.rotation.set(0.10, 0, 0);
-      rig.leftFoot.rotation.set(-0.06, 0, -0.04);
-      rig.rightFoot.rotation.set(-0.06, 0, 0.04);
+      rig.pelvis.position.set(
+        anklePivotX + pelvisDist * Math.sin(lean),
+        RIG_DIMS.FOOT_HEIGHT + pelvisDist * Math.cos(lean),
+        0
+      );
+      // Negative Z rotation tilts local +Y (head) toward +X (working left side)
+      rig.pelvis.rotation.set(0.03, 0, -lean);
+      rig.spineLower.rotation.set(0.02, 0, 0);
+      rig.spineUpper.rotation.set(0.02, 0, 0);
+      rig.neck.rotation.set(-0.04, 0, lean * 0.45); // Head subtly self-levels naturally
 
-      // Working LEFT arm: sweeps out in scapular plane (~20° forward) to shoulder height
-      const raiseZ = lerp(0.12, 1.46, p); // ~7° to ~84° abduction
-      const scapularForward = lerp(-0.14, -0.24, p);
+      // Scapulae stay actively DEPRESSED on working left side (ZERO upper-trap shrug!)
+      setScapula(rig, 0, -0.020, -0.008, 'left');
+      setScapula(rig, 0.010, 0.008, 0.006, 'right');
+
+      // Lock both feet 100% flat on floor near doorPost base (both within 0.85m leg reach!)
+      _tL.set(-0.23, RIG_DIMS.FOOT_HEIGHT, 0.02);
+      _tR.set(-0.36, RIG_DIMS.FOOT_HEIGHT, -0.02);
+      _pL.set(-0.08, 0.48, 0.65);
+      _pR.set(-0.20, 0.48, 0.65);
+      solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
+      solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
+      // Compensate ankle roll so soles sit 100% flush flat on floor
+      rig.leftFoot.rotation.set(0, 0, lean * 0.92);
+      rig.rightFoot.rotation.set(0, 0, lean * 0.92);
+
+      // Anchor RIGHT arm locked firmly onto doorPost inner grip rail (x = -0.474, z = 0.015)
+      // Wrist at x = -0.430 places gripped palm directly around x = -0.474 rail
+      _tR.set(-0.430, 1.28, 0.015);
+      _pR.set(-0.24, 1.14, -0.28);
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      rig.rightHand.rotation.set(0, 0, 0.12);
+
+      // Working LEFT arm: hangs vertically at p=0 (~23° real abduction!) -> sweeps out
+      // in +22° forward scapular plane to ~90° shoulder height with neutral thumb-forward wrist!
+      const raiseZ = lerp(0.41, 1.54, p);
+      const scapPlaneForward = lerp(-0.14, -0.36, p);
       rig.leftShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(scapularForward, -0.22 * p, raiseZ);
-      rig.leftElbow.rotation.set(-0.28, 0, 0); // Soft 16° elbow bend
-      rig.leftHand.rotation.set(0, 0, -0.08 * p);
+      rig.leftShoulder.rotation.set(scapPlaneForward, 0.06 * p, raiseZ); // Neutral/slight ER — NEVER thumb down!
+      rig.leftElbow.rotation.set(-0.26, 0, 0); // Soft 15° elbow bend
+      rig.leftHand.rotation.set(0, 0, 0.04 * p); // Neutral straight wrist
 
-      // Dumbbell aligned neatly along forearm/grip
       props.leftDumbbell.rotation.set(Math.PI / 2, 0, 0);
-
-      // Supporting RIGHT arm resting naturally on hip/side
-      rig.rightShoulder.rotation.order = 'XZY';
-      rig.rightShoulder.rotation.set(0.06, 0.25, -0.26);
-      rig.rightElbow.rotation.set(-0.85, 0, 0);
+      setHand(rig, 'both', 'grip');
     },
   },
 
   /* =========================================================================
-     4. SEATED SINGLE-ARM OVERHEAD TRICEPS EXTENSION (Left arm vertical)
+     4. SEATED SINGLE-ARM OVERHEAD TRICEPS EXTENSION (props.bench + props.chairBack,
+        upper back flush against cushion, ribs down, deep stretch behind head)
      ========================================================================= */
   overhead_triceps_single: {
     order: 'down-first',
-    camera: { pos: [1.55, 1.38, 1.85], target: [0.08, 1.05, 0.05] },
+    camera: { pos: [1.74, 1.56, -1.36], target: [0.06, 1.00, -0.06] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = arm extended overhead, 1 = deep flex behind head
+      const p = phaseInfo.progress; // 0 = arm extended overhead, 1 = deep 132° stretch behind head
       props.bench.visible = true;
-      props.bench.position.set(0, 0, -0.10);
-      props.bench.scale.set(1.0, 1.0, 0.72);
+      props.bench.position.set(0, 0, -0.06);
+      props.bench.scale.set(1.0, 1.0, 0.62);
+      if (props.chairBack) {
+        props.chairBack.visible = true;
+        props.chairBack.position.set(0, 0, -0.22);
+      }
       props.leftDumbbell.visible = true;
 
-      // Seated upright on bench
-      rig.pelvis.position.set(0, 0.52, -0.04);
-      rig.pelvis.rotation.set(-0.02, 0, 0);
-      rig.spineLower.rotation.set(0.02, 0, 0);
-      rig.spineUpper.rotation.set(0.02, 0, 0);
-      rig.neck.rotation.set(0.04, 0, 0);
+      // Seated upright with upper back pressed flush against backrest (cushion front z = -0.175)
+      rig.pelvis.position.set(0, 0.51, -0.07);
+      rig.pelvis.rotation.set(-0.04, 0, 0); // Matches ergonomic backrest angle; zero lumbar arch!
+      rig.spineLower.rotation.set(0.0, 0, 0);
+      rig.spineUpper.rotation.set(-0.01, 0, 0); // Ribs knitted down
+      rig.neck.rotation.set(0.06, 0, 0);
 
-      // Legs seated 90° with feet flat on floor
-      rig.leftHip.rotation.set(-1.54, 0, 0.10);
-      rig.rightHip.rotation.set(-1.54, 0, -0.10);
-      rig.leftKnee.rotation.set(1.54, 0, 0);
-      rig.rightKnee.rotation.set(1.54, 0, 0);
+      // Quiet stabilized upward-rotated left scapula (no shrugging during stretch)
+      setScapula(rig, 0.006, 0.010, -0.010, 'left');
+      setScapula(rig, 0, -0.012, -0.008, 'right');
+
+      // Legs seated 90° with stable tripod feet flat on floor
+      rig.leftHip.rotation.set(-1.51, 0, 0.10);
+      rig.rightHip.rotation.set(-1.51, 0, -0.10);
+      rig.leftKnee.rotation.set(1.55, 0, 0);
+      rig.rightKnee.rotation.set(1.55, 0, 0);
       rig.leftFoot.rotation.set(0, 0, 0);
       rig.rightFoot.rotation.set(0, 0, 0);
 
-      // Left upper arm vertical with slight lateral clearance so dumbbell never clips skull
+      // Left humerus locked stationary overhead beside ear with clean scapular-plane lateral clearance
+      // Zero skull/ear/backrest clipping at deep 132° elbow flexion!
       rig.leftShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(-2.90, 0.16, 0.18);
-      rig.leftElbow.rotation.set(lerp(-0.18, -2.02, p), 0, 0);
-      rig.leftHand.rotation.set(0.15 * p, 0, 0);
+      rig.leftShoulder.rotation.set(-2.96, 0.14, 0.17);
+      rig.leftElbow.rotation.set(lerp(-0.16, -2.24, p), 0, 0);
+      rig.leftHand.rotation.set(0.08 * p, 0, 0);
       props.leftDumbbell.rotation.set(0, 0, Math.PI / 2);
 
-      // Right hand bracing lightly against left ribs / torso
+      // Right hand lightly bracing left ribs (proprioceptive rib-down stability cue)
       rig.rightShoulder.rotation.order = 'XZY';
-      rig.rightShoulder.rotation.set(-0.35, -0.55, -0.15);
-      rig.rightElbow.rotation.set(-1.35, 0, 0);
+      rig.rightShoulder.rotation.set(-0.34, -0.58, -0.16);
+      rig.rightElbow.rotation.set(-1.38, 0, 0);
+
+      setHand(rig, 'left', 'grip');
+      setHand(rig, 'right', 'flat');
     },
   },
 
   /* =========================================================================
-     5. OVERHAND PULL-UP (Wide grip on high pull-up bar, chest to bar)
+     5. OVERHAND PULL-UP (TRUE 2-stage pull: 0..15% pure scapular depression
+        before elbow bend, torso cleanly behind z=0 bar, hands 100% locked!)
      ========================================================================= */
   pullup_overhand: {
     order: 'up-first',
-    camera: { pos: [1.55, 1.72, -2.35], target: [0.0, 1.62, -0.12] },
+    camera: { pos: [1.46, 1.82, -2.40], target: [0.0, 1.60, -0.12] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = full hang locked to bar, 1 = chin cleanly above & behind bar
+      const p = phaseInfo.progress; // 0 = controlled hang, 1 = chin/upper chest over & behind bar
       props.pullupBar.visible = true;
 
       const barY = RIG_DIMS.BAR_HIGH_Y;
-      // Exact reach: shoulder is 0.485m above pelvis, arm length 0.56m -> pelvis starts at 1.18m so hands stay 100% locked on bar!
-      // Body stays cleanly BEHIND bar (z <= -0.14..-0.24) so head/nose NEVER clips through the bar at z = 0!
-      const pelvisY = lerp(1.18, 1.64, p);
-      const pelvisZ = lerp(-0.12, -0.23, p);
+
+      // REAL 2-STAGE PULL KINEMATICS:
+      // Stage 1 (p in 0..0.15): Depress scapulae firmly before main elbow flexion!
+      // Stage 2 (p in 0.12..1.0): Crisp lat/elbow drive pulling upper chest toward bar!
+      const scapStage = smoothstep(p / 0.15);
+      const armStage = smoothstep((p - 0.12) / 0.88);
+
+      // Scapular depression (-0.032m) + top retraction (-0.022m)
+      setScapula(
+        rig,
+        lerp(0.004, -0.012, armStage),
+        lerp(0.014, -0.026, scapStage) - 0.006 * armStage,
+        lerp(0.004, -0.022, armStage)
+      );
+
+      // Pelvis lifts cleanly from scapular set then full pull; stays behind z=0 so head NEVER clips bar!
+      const pelvisY = 1.17 + 0.042 * scapStage + 0.428 * armStage; // 1.17 -> 1.64
+      const pelvisZ = lerp(-0.12, -0.24, armStage);
       rig.pelvis.position.set(0, pelvisY, pelvisZ);
-      rig.pelvis.rotation.set(lerp(-0.02, -0.10, p), 0, 0);
+      rig.pelvis.rotation.set(lerp(-0.02, -0.14, armStage), 0, 0);
 
-      // Proud chest arch toward bar while keeping head cleanly behind bar plane
-      rig.spineLower.rotation.set(lerp(0.0, -0.04, p), 0, 0);
-      rig.spineUpper.rotation.set(lerp(0.02, -0.09, p), 0, 0);
-      rig.neck.rotation.set(lerp(-0.05, -0.08, p), 0, 0);
+      // Proud thoracic extension toward bar while keeping cervical spine neutral
+      rig.spineLower.rotation.set(lerp(0.02, -0.03, armStage), 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.02, -0.09, armStage), 0, 0);
+      rig.neck.rotation.set(lerp(-0.03, -0.05, armStage), 0, 0);
 
-      // Legs neatly tucked/bent slightly behind
-      rig.leftHip.rotation.set(lerp(0.06, 0.14, p), 0, 0.04);
-      rig.rightHip.rotation.set(lerp(0.06, 0.14, p), 0, -0.04);
-      rig.leftKnee.rotation.set(lerp(0.32, 0.48, p), 0, 0);
-      rig.rightKnee.rotation.set(lerp(0.32, 0.48, p), 0, 0);
-      rig.leftFoot.rotation.set(0.35, 0, 0);
-      rig.rightFoot.rotation.set(0.35, 0, 0);
+      // Clean calisthenics hollow-body legs clearing floor with pointed toes
+      rig.leftHip.rotation.set(lerp(-0.06, -0.02, armStage), 0, 0.03);
+      rig.rightHip.rotation.set(lerp(-0.06, -0.02, armStage), 0, -0.03);
+      rig.leftKnee.rotation.set(lerp(0.18, 0.28, armStage), 0, 0);
+      rig.rightKnee.rotation.set(lerp(0.18, 0.28, armStage), 0, 0);
+      rig.leftFoot.rotation.set(0.42, 0, 0);
+      rig.rightFoot.rotation.set(0.42, 0, 0);
 
-      // Wide overhand grip locked to bar at z = 0
-      const gripX = 0.38;
-      _tL.set(gripX, barY - 0.03, 0);
-      _tR.set(-gripX, barY - 0.03, 0);
-      // Elbows drive wide & down
-      _pL.set(gripX + 0.42, pelvisY + 0.28, 0.12);
-      _pR.set(-gripX - 0.42, pelvisY + 0.28, 0.12);
+      // Overhand wide grip (~1.3x shoulder width) 100% locked onto bar at z = 0
+      const gripX = 0.32;
+      _tL.set(gripX, barY - 0.048, 0);
+      _tR.set(-gripX, barY - 0.048, 0);
+      // Elbows drive down & slightly forward in the ~30° scapular plane
+      _pL.set(gripX + 0.34, pelvisY + 0.24, 0.24);
+      _pR.set(-gripX - 0.34, pelvisY + 0.24, 0.24);
 
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      setHand(rig, 'both', 'grip');
     },
   },
 
   /* =========================================================================
-     6. WIDE INVERTED ROW (Under low bar, heels on floor, wide elbows ~60°)
+     6. WIDE INVERTED ROW (Rigid plank, visible scapular retraction squeeze at top,
+        60° wide elbow flare for rear delts/upper back, head safely past bar!)
      ========================================================================= */
   inverted_row: {
     order: 'up-first',
-    camera: { pos: [2.18, 1.15, 1.62], target: [0.0, 0.55, 0.20] },
+    camera: { pos: [2.05, 0.96, -1.28], target: [0.0, 0.56, 0.14] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = arms straight below bar, 1 = chest pulled up under bar (head clears past bar!)
+      const p = phaseInfo.progress; // 0 = straight-arm hang, 1 = chest pulled to bar with scapular pinch
       props.lowBar.visible = true;
 
       const barY = RIG_DIMS.BAR_LOW_Y;
-      // Heels anchored at z = 1.16 so sternum/chest sits directly under bar while head clears safely past bar in -Z!
+      // Heels anchored at z = 1.16 -> sternum pulls directly under bar while head clears safely past bar in -Z!
       const heelZ = 1.16;
       const heelY = 0.06;
-      const elevAngle = lerp(0.28, 0.54, p);
+      const elevAngle = lerp(0.26, 0.54, p);
       const pelvisDist = 0.88;
+
       rig.pelvis.position.set(
         0,
         heelY + pelvisDist * Math.sin(elevAngle),
@@ -483,339 +646,396 @@ export const EXERCISE_ANIMATIONS = {
       );
       rig.pelvis.rotation.set(-(Math.PI / 2 - elevAngle), 0, 0);
 
-      // Rigid core, slight upper-back squeeze at top
-      rig.spineLower.rotation.set(0, 0, 0);
-      rig.spineUpper.rotation.set(lerp(0.02, -0.06, p), 0, 0);
-      rig.neck.rotation.set(0.14, 0, 0);
+      // Rock-solid glute-locked core, proud chest lift at top squeeze
+      rig.spineLower.rotation.set(0.0, 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.03, -0.07, p), 0, 0);
+      rig.neck.rotation.set(0.12, 0, 0);
 
-      // Straight legs with heels digging in
+      // Visible scapular protraction at bottom -> crisp retraction + depression squeeze at top!
+      setScapula(rig, lerp(0.010, -0.014, p), lerp(0.004, -0.016, p), lerp(0.016, -0.030, p));
+
+      // Straight locked legs pivoting on dorsiflexed heels
       rig.leftHip.rotation.set(0, 0, 0.04);
       rig.rightHip.rotation.set(0, 0, -0.04);
-      rig.leftKnee.rotation.set(0.04, 0, 0);
-      rig.rightKnee.rotation.set(0.04, 0, 0);
-      rig.leftFoot.rotation.set(-0.22, 0, 0);
-      rig.rightFoot.rotation.set(-0.22, 0, 0);
+      rig.leftKnee.rotation.set(0.03, 0, 0);
+      rig.rightKnee.rotation.set(0.03, 0, 0);
+      rig.leftFoot.rotation.set(-0.28, 0, 0);
+      rig.rightFoot.rotation.set(-0.28, 0, 0);
 
-      // Hands locked wide on low bar
-      const gripX = 0.37;
-      _tL.set(gripX, barY - 0.03, 0);
-      _tR.set(-gripX, barY - 0.03, 0);
-      // Elbows flare wide (~60°) & downward toward floor
-      _pL.set(gripX + 0.55, 0.25, 0.25);
-      _pR.set(-gripX - 0.55, 0.25, 0.25);
+      // Wide pronated grip locked onto low bar
+      const gripX = 0.35;
+      _tL.set(gripX, barY - 0.045, 0);
+      _tR.set(-gripX, barY - 0.045, 0);
+      // Elbows flare ~60° outward & downward behind ribcage to fire rear delts + rhomboids
+      _pL.set(gripX + 0.58, 0.22, 0.24);
+      _pR.set(-gripX - 0.58, 0.22, 0.24);
 
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      setHand(rig, 'both', 'grip');
     },
   },
 
   /* =========================================================================
-     7. CLOSE-GRIP CHIN-UP (Supinated close grip, chin/chest over bar, zero clipping)
+     7. CLOSE-GRIP CHIN-UP (2-stage scapular depression, narrow supinated grip,
+        tight sagittal elbow drive to ribs, head cleanly behind bar!)
      ========================================================================= */
   chinup_close: {
     order: 'up-first',
-    camera: { pos: [1.75, 1.72, 2.35], target: [0.0, 1.62, -0.10] },
+    camera: { pos: [1.54, 1.80, 2.22], target: [0.0, 1.60, -0.10] },
     animate(rig, props, t, phaseInfo) {
       const p = phaseInfo.progress; // 0 = full hang locked to bar, 1 = chin cleanly over & behind bar
       props.pullupBar.visible = true;
 
       const barY = RIG_DIMS.BAR_HIGH_Y;
-      // Keep body cleanly behind z = 0 bar plane so head never intersects bar
-      const pelvisY = lerp(1.19, 1.65, p);
-      const pelvisZ = lerp(-0.12, -0.24, p);
+
+      // 2-stage scapular initiation: depress shoulders first (0..15%), then pull elbows to hips
+      const scapStage = smoothstep(p / 0.15);
+      const armStage = smoothstep((p - 0.12) / 0.88);
+
+      setScapula(
+        rig,
+        lerp(0.0, -0.010, armStage),
+        lerp(0.014, -0.028, scapStage) - 0.005 * armStage,
+        lerp(0.004, -0.020, armStage)
+      );
+
+      // Keep body cleanly behind z = 0 bar plane so face/chin NEVER intersects bar
+      const pelvisY = 1.18 + 0.042 * scapStage + 0.428 * armStage; // 1.18 -> 1.65
+      const pelvisZ = lerp(-0.12, -0.24, armStage);
       rig.pelvis.position.set(0, pelvisY, pelvisZ);
-      rig.pelvis.rotation.set(lerp(-0.02, -0.09, p), 0, 0);
+      rig.pelvis.rotation.set(lerp(-0.02, -0.12, armStage), 0, 0);
 
-      rig.spineUpper.rotation.set(lerp(0.02, -0.08, p), 0, 0);
-      rig.neck.rotation.set(-0.06, 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.02, -0.09, armStage), 0, 0);
+      rig.neck.rotation.set(-0.05, 0, 0);
 
-      // Legs relaxed slightly tucked
-      rig.leftHip.rotation.set(0.10, 0, 0.03);
-      rig.rightHip.rotation.set(0.10, 0, -0.03);
-      rig.leftKnee.rotation.set(0.36, 0, 0);
-      rig.rightKnee.rotation.set(0.36, 0, 0);
-      rig.leftFoot.rotation.set(0.32, 0, 0);
-      rig.rightFoot.rotation.set(0.32, 0, 0);
+      // Clean straight hollow-body legs clearing floor
+      rig.leftHip.rotation.set(-0.04, 0, 0.03);
+      rig.rightHip.rotation.set(-0.04, 0, -0.03);
+      rig.leftKnee.rotation.set(0.22, 0, 0);
+      rig.rightKnee.rotation.set(0.22, 0, 0);
+      rig.leftFoot.rotation.set(0.40, 0, 0);
+      rig.rightFoot.rotation.set(0.40, 0, 0);
 
-      // Close supinated grip locked on bar
-      const gripX = 0.17;
-      _tL.set(gripX, barY - 0.03, 0);
-      _tR.set(-gripX, barY - 0.03, 0);
-      // Elbows drive tightly DOWN and FORWARD in front of torso
-      _pL.set(gripX + 0.08, pelvisY + 0.22, 0.55);
-      _pR.set(-gripX - 0.08, pelvisY + 0.22, 0.55);
+      // Narrow shoulder-width supinated grip locked on bar
+      const gripX = 0.16;
+      _tL.set(gripX, barY - 0.048, 0);
+      _tR.set(-gripX, barY - 0.048, 0);
+      // Elbows drive strictly straight FORWARD & DOWN close to ribs (~15° sagittal plane)
+      _pL.set(gripX + 0.06, pelvisY + 0.20, 0.62);
+      _pR.set(-gripX - 0.06, pelvisY + 0.20, 0.62);
 
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      setHand(rig, 'both', 'grip');
     },
   },
 
   /* =========================================================================
-     8. LEAN-FORWARD DIPS (Parallel bars, ~25° forward torso lean, deep drop)
+     8. LEAN-FORWARD CHEST DIPS (Continuous scapular depression, locked ~26°
+        forward chest lean, safe ~90° elbow depth with vertical forearms!)
      ========================================================================= */
   dips_lean: {
     order: 'down-first',
-    camera: { pos: [2.05, 1.38, 1.85], target: [0.0, 1.12, 0.0] },
+    camera: { pos: [1.86, 1.56, 1.76], target: [0.0, 1.20, 0.04] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = top lockout, 1 = deep dip bottom
+      const p = phaseInfo.progress; // 0 = top locked support, 1 = safe ~90° elbow depth
       props.dipBars.visible = true;
 
       const barY = RIG_DIMS.DIP_BAR_Y;
       const barX = RIG_DIMS.DIP_BAR_X;
 
-      // Forward lean increases slightly as chest descends between bars
-      const lean = lerp(0.36, 0.50, p); // ~21° to ~29° forward lean
-      const pelvisY = lerp(1.30, 0.88, p);
-      const pelvisZ = lerp(-0.14, -0.22, p);
+      // NON-NEGOTIABLE: continuous scapular depression throughout entire rep (long neck, zero shrug!)
+      setScapula(rig, lerp(0, -0.010, p), -0.024, lerp(0.008, -0.018, p));
+
+      // Locked ~26° chest-dip forward torso lean; shoulders translate forward as elbows bend back
+      // keeping forearms strictly vertical over bars and capping depth safely at ~90°!
+      const lean = lerp(0.42, 0.48, p); // ~24° -> ~27.5°
+      const pelvisY = lerp(1.37, 1.11, p);
+      const pelvisZ = lerp(-0.17, 0.02, p);
 
       rig.pelvis.position.set(0, pelvisY, pelvisZ);
       rig.pelvis.rotation.set(lean, 0, 0);
-      rig.spineLower.rotation.set(0.06, 0, 0);
-      rig.spineUpper.rotation.set(0.06, 0, 0);
-      rig.neck.rotation.set(-0.28, 0, 0); // Looking slightly ahead/down
+      rig.spineLower.rotation.set(0.04, 0, 0);
+      rig.spineUpper.rotation.set(0.04, 0, 0);
+      rig.neck.rotation.set(-0.26, 0, 0);
 
-      // Legs angled gently back with knees bent ~65° to clear ground
-      rig.leftHip.rotation.set(-0.18, 0, 0.04);
-      rig.rightHip.rotation.set(-0.18, 0, -0.04);
-      rig.leftKnee.rotation.set(1.15, 0, 0);
-      rig.rightKnee.rotation.set(1.15, 0, 0);
-      rig.leftFoot.rotation.set(0.40, 0, 0);
-      rig.rightFoot.rotation.set(0.40, 0, 0);
+      // Knees tucked cleanly behind pelvis (~70°) to balance forward lean & clear studio floor
+      rig.leftHip.rotation.set(-0.18, 0, 0.03);
+      rig.rightHip.rotation.set(-0.18, 0, -0.03);
+      rig.leftKnee.rotation.set(1.22, 0, 0);
+      rig.rightKnee.rotation.set(1.22, 0, 0);
+      rig.leftFoot.rotation.set(0.42, 0, 0);
+      rig.rightFoot.rotation.set(0.42, 0, 0);
 
-      // Hands locked on parallel bars
-      _tL.set(barX, barY + 0.03, 0.08);
-      _tR.set(-barX, barY + 0.03, 0.08);
-      // Elbows drive backward and slightly out behind shoulders
-      _pL.set(barX + 0.18, barY + 0.28, -0.70);
-      _pR.set(-barX - 0.18, barY + 0.28, -0.70);
+      // Neutral grip palms locked solidly atop parallel bars
+      _tL.set(barX, barY + 0.035, 0.02);
+      _tR.set(-barX, barY + 0.035, 0.02);
+      // Elbows track cleanly backward & ~30° outward behind shoulders
+      _pL.set(barX + 0.16, barY + 0.28, -0.72);
+      _pR.set(-barX - 0.16, barY + 0.28, -0.72);
 
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      setHand(rig, 'both', 'grip');
     },
   },
 
   /* =========================================================================
-     9. HAMMER CURL (Neutral grip dumbbells, pinned elbows, left-first alternating)
+     9. HAMMER CURL (Neutral thumb-up grip, alternating left-first, elbows
+        strictly pinned to ribs, zero torso swing!)
      ========================================================================= */
   hammer_curl: {
     order: 'up-first',
-    camera: { pos: [1.35, 1.24, 2.25], target: [0.0, 1.02, 0.0] },
+    camera: { pos: [1.64, 1.44, 1.82], target: [0.05, 1.06, 0.0] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = arms down, 1 = peak curl
+      const p = phaseInfo.progress; // 0 = soft straight tension, 1 = crisp 130° peak curl
+      const breath = Math.sin(phaseInfo.elapsed * 2.0) * 0.008;
+
       props.leftDumbbell.visible = true;
       props.rightDumbbell.visible = true;
 
-      // Neutral hammer grip: dumbbell cylinder points forward along forearm/thumb
+      // Strict neutral hammer grip (thumb-up throughout entire rep, zero supination!)
       props.leftDumbbell.rotation.set(Math.PI / 2, 0, 0);
       props.rightDumbbell.rotation.set(Math.PI / 2, 0, 0);
 
-      // Tall stable athletic stance
+      // Rock-solid athletic stance with zero momentum sway
       rig.pelvis.position.set(0, RIG_DIMS.PELVIS_STAND_Y, 0);
+      rig.spineUpper.rotation.set(breath, 0, 0);
       rig.leftHip.rotation.set(-0.04, 0, 0.06);
       rig.rightHip.rotation.set(-0.04, 0, -0.06);
       rig.leftKnee.rotation.set(0.06, 0, 0);
       rig.rightKnee.rotation.set(0.06, 0, 0);
 
-      // Alternate sides starting with LEFT (even cycleIndex = Left, odd = Right)
+      // Quietly anchored scapulae (chest tall, shoulders back & down)
+      setScapula(rig, -0.008, -0.014, -0.012);
+
+      // Alternate starting with LEFT arm (even cycleIndex = Left, odd = Right)
       const isLeft = (phaseInfo.cycleIndex % 2) === 0;
-      const pL = isLeft ? p : 0.04;
-      const pR = isLeft ? 0.04 : p;
+      const pL = isLeft ? p : 0.02;
+      const pR = isLeft ? 0.02 : p;
 
-      // Subtle torso counter-brace
-      rig.spineUpper.rotation.set(-0.02 * p, isLeft ? -0.04 * p : 0.04 * p, 0);
-
-      // Left arm (elbows pinned neatly by ribs)
+      // Left arm: humerus pinned strictly beside ribs (max 3.5° drift), 10° -> 130° elbow flexion
       rig.leftShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(lerp(0.02, -0.10, pL), 0, 0.09);
-      rig.leftElbow.rotation.set(lerp(-0.14, -2.28, pL), 0, 0);
+      rig.leftShoulder.rotation.set(lerp(0.02, -0.06, pL), 0, 0.09);
+      rig.leftElbow.rotation.set(lerp(-0.17, -2.26, pL), 0, 0);
 
       // Right arm
       rig.rightShoulder.rotation.order = 'XZY';
-      rig.rightShoulder.rotation.set(lerp(0.02, -0.10, pR), 0, -0.09);
-      rig.rightElbow.rotation.set(lerp(-0.14, -2.28, pR), 0, 0);
+      rig.rightShoulder.rotation.set(lerp(0.02, -0.06, pR), 0, -0.09);
+      rig.rightElbow.rotation.set(lerp(-0.17, -2.26, pR), 0, 0);
+
+      setHand(rig, 'both', 'grip');
     },
   },
 
   /* =========================================================================
-     10. PRONE W-Y RAISES (Face down on mat, sweeping smoothly between W & Y)
+     10. PRONE W-Y RAISES (Hands 8-9cm HIGHER than elbows in "W" ER squeeze ->
+         long overhead thumbs-up "Y", retracted & depressed scapulae, flat lumbar!)
      ========================================================================= */
   prone_wy: {
     order: 'up-first',
-    camera: { pos: [1.75, 1.52, 1.48], target: [0.0, 0.18, 0.16] },
+    camera: { pos: [1.38, 1.62, -1.18], target: [0.0, 0.16, 0.24] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = W-squeeze (elbows tucked back), 1 = Y-reach overhead
+      const p = phaseInfo.progress; // 0 = "W" external-rotation squeeze, 1 = overhead thumbs-up "Y"
       props.mat.visible = true;
+      props.mat.position.set(0, 0.008, 0.0);
 
-      // Lying prone on mat, head toward +Z, feet toward -Z
-      rig.pelvis.position.set(0, 0.11, -0.08);
+      // Lying flat prone on mat (head toward +Z, feet toward -Z); lumbar stays 100% FLAT!
+      rig.pelvis.position.set(0, 0.105, -0.10);
       rig.pelvis.rotation.set(Math.PI / 2, 0, 0);
 
-      // Slight thoracic lift off mat (engaged upper back & rear delts)
-      rig.spineLower.rotation.set(-0.06, 0, 0);
-      rig.spineUpper.rotation.set(lerp(-0.18, -0.13, p), 0, 0);
-      rig.neck.rotation.set(0.08, 0, 0); // Neutral chin tuck looking down at mat
+      // Zero Superman lumbar arch; head hovers cleanly looking straight down at mat
+      rig.spineLower.rotation.set(-0.02, 0, 0);
+      rig.spineUpper.rotation.set(-0.05, 0, 0);
+      rig.neck.rotation.set(0.07, 0, 0);
 
-      // Legs straight & relaxed on mat
-      rig.leftHip.rotation.set(0.02, 0, 0.05);
-      rig.rightHip.rotation.set(0.02, 0, -0.05);
+      // Scapulae retracted & depressed (in prone pose, local -Z points UP toward ceiling!)
+      setScapula(rig, lerp(-0.016, -0.008, p), lerp(-0.022, -0.014, p), lerp(-0.026, -0.020, p));
+
+      // Legs straight & relaxed flat on mat (zero leg lift)
+      rig.leftHip.rotation.set(0.01, 0, 0.05);
+      rig.rightHip.rotation.set(0.01, 0, -0.05);
       rig.leftFoot.rotation.set(0.65, 0, 0);
       rig.rightFoot.rotation.set(0.65, 0, 0);
 
-      // Arms hover cleanly off floor and glide smoothly from W-squeeze to Y-reach
-      // In prone pose (pelvis rx = +PI/2): local -Z points UP toward ceiling!
-      // Let's position hands via world-space IK so W and Y silhouettes are unmistakably crisp!
-      const handY = lerp(0.32, 0.30, p); // Lifted proudly off mat!
-      const handX = lerp(0.42, 0.38, p);
-      const handZ = lerp(0.54, 0.96, p); // W near ears/shoulders -> Y extended overhead
+      // World-space IK for unmistakable W (ER hands 9cm higher than elbows!) -> Y (135° overhead)
+      const handY = lerp(0.285, 0.275, p); // Hands visibly elevated high off mat!
+      const handX = lerp(0.41, 0.48, p);
+      const handZ = lerp(0.52, 0.84, p);
 
       _tL.set(handX, handY, handZ);
       _tR.set(-handX, handY, handZ);
-      // In W (p=0), elbows pull tightly back toward waist and lifted high; in Y (p=1), straight overhead
-      _pL.set(lerp(0.55, 0.45, p), lerp(0.30, 0.24, p), lerp(0.18, 0.62, p));
-      _pR.set(lerp(-0.55, -0.45, p), lerp(0.30, 0.24, p), lerp(0.18, 0.62, p));
+      // In "W" (p=0), elbows sit low (~0.18m) & tucked back -> hands stay ~9cm HIGHER than elbows!
+      _pL.set(lerp(0.56, 0.44, p), lerp(0.11, 0.18, p), lerp(0.16, 0.58, p));
+      _pR.set(lerp(-0.56, -0.44, p), lerp(0.11, 0.18, p), lerp(0.16, 0.58, p));
 
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+
+      // Neutral straight wrists with thumbs pointing UP toward ceiling (+Y) for maximal ER
+      rig.leftHand.rotation.set(0, 0, 0);
+      rig.rightHand.rotation.set(0, 0, 0);
+      setHand(rig, 'both', 'open');
     },
   },
 
   /* =========================================================================
-     11. STEP-DOWN (Single-leg on low box, opposite heel taps floor, knee forward)
+     11. LOW STEP-DOWN (NEW props.lowStep 10cm at (0.14,0,0), stance knee tracks
+         strictly over 2nd-3rd toe with 0° valgus, perfectly level pelvis,
+         dorsiflexed free heel lightly kisses floor!)
      ========================================================================= */
   step_down: {
     order: 'down-first',
-    camera: { pos: [1.65, 1.15, 2.15], target: [0.02, 0.72, 0.0] },
+    camera: { pos: [1.85, 1.28, 2.55], target: [0.06, 0.88, 0.0] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = tall on box, 1 = right heel lightly taps floor
-      const boxH = 0.24;
-      props.bench.visible = true;
-      props.bench.position.set(0.16, 0, 0);
-      props.bench.scale.set(0.95, boxH / RIG_DIMS.BENCH_HEIGHT, 0.50);
+      const p = phaseInfo.progress; // 0 = tall on 10cm step, 1 = right heel lightly kisses floor
+      const stepH = 0.10;
+      if (props.lowStep) {
+        props.lowStep.visible = true;
+        props.lowStep.position.set(0.14, 0, 0);
+      }
 
-      // Standing on LEFT leg atop box (x = +0.10, top surface y = 0.24)
-      const pelvisY = lerp(RIG_DIMS.PELVIS_STAND_Y + boxH, RIG_DIMS.PELVIS_STAND_Y - 0.02, p);
-      const pelvisZ = lerp(0.0, -0.10, p); // Slight hip shift back as knee tracks forward
-      rig.pelvis.position.set(0.04, pelvisY, pelvisZ);
-      rig.pelvis.rotation.set(lerp(0.02, 0.22, p), 0, 0); // Controlled athletic forward hinge
-      rig.spineLower.rotation.set(lerp(0.02, 0.08, p), 0, 0);
+      // Stance LEFT foot stands flat atop 10cm lowStep; pelvis stays PERFECTLY LEVEL (0° Trendelenburg!)
+      const pelvisY = lerp(RIG_DIMS.PELVIS_STAND_Y + stepH - 0.01, 0.875, p);
+      const pelvisZ = lerp(0.0, -0.08, p);
+      rig.pelvis.position.set(-0.01, pelvisY, pelvisZ);
+      rig.pelvis.rotation.set(lerp(0.02, 0.24, p), 0, 0); // Level pelvis (rz = 0), slight athletic forward hinge
+      rig.spineLower.rotation.set(lerp(0.02, 0.06, p), 0, 0);
       rig.neck.rotation.set(lerp(0, -0.16, p), 0, 0);
 
-      // Lock standing LEFT foot cleanly onto top of box with knee tracking straight over toes
-      _tL.set(0.11, boxH + RIG_DIMS.FOOT_HEIGHT, 0.0);
-      _pL.set(0.12, boxH + 0.45, 0.72); // Knee tracks cleanly forward over toes!
+      // Lock stance LEFT foot flat on top of lowStep (y = 0.10 + FOOT_HEIGHT)
+      // Pole x = 0.09 matches ankle & hip x -> 0° frontal-plane knee valgus!
+      _tL.set(0.09, stepH + RIG_DIMS.FOOT_HEIGHT, 0.0);
+      _pL.set(0.09, stepH + 0.48, 0.72);
       solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
-      rig.leftFoot.rotation.set(lerp(0, -0.34, p), 0, 0);
+      keepFootFlatWorld(rig.leftFoot, lerp(-0.02, -0.49, p)); // Flat tripod heel stays 100% planted!
 
-      // Free RIGHT leg hangs off side of box, reaching straight down with toes dorsiflexed
-      rig.rightHip.rotation.set(lerp(-0.18, -0.28, p), 0, -0.08);
-      rig.rightKnee.rotation.set(lerp(0.14, 0.08, p), 0, 0);
-      rig.rightFoot.rotation.set(-0.36, 0, 0); // Toes pulled up so heel taps floor!
+      // Free RIGHT leg lowers cleanly beside/front-right of lowStep (x = -0.19 clears step edge at x = -0.14!)
+      // Dorsiflexed ankle so ONLY the heel lightly kisses floor (y ≈ 0.025) with zero weight transfer!
+      _tR.set(-0.19, lerp(0.175, 0.064, p), lerp(0.14, 0.21, p));
+      _pR.set(-0.19, 0.56, 0.65);
+      solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
+      rig.rightFoot.rotation.set(-0.38, 0, 0); // Dorsiflexed toes up -> gentle heel kiss!
+      setToes(rig, 0.0, -0.14);
 
-      // Arms counterbalance forward gently as body descends
+      // Arms counterbalance gently forward without shrugging
+      setScapula(rig, 0, -0.010, 0);
       rig.leftShoulder.rotation.order = 'XZY';
       rig.rightShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(lerp(-0.18, -0.92, p), 0, 0.14);
-      rig.rightShoulder.rotation.set(lerp(-0.18, -0.92, p), 0, -0.14);
-      rig.leftElbow.rotation.set(lerp(-0.35, -0.48, p), 0, 0);
-      rig.rightElbow.rotation.set(lerp(-0.35, -0.48, p), 0, 0);
+      rig.leftShoulder.rotation.set(lerp(-0.14, -0.62, p), 0, 0.14);
+      rig.rightShoulder.rotation.set(lerp(-0.14, -0.62, p), 0, -0.14);
+      rig.leftElbow.rotation.set(lerp(-0.32, -0.46, p), 0, 0);
+      rig.rightElbow.rotation.set(lerp(-0.32, -0.46, p), 0, 0);
+      setHand(rig, 'both', 'neutral');
     },
   },
 
   /* =========================================================================
-     12. LONG-LEVER HAMSTRING BRIDGE (Supine, working heel far out ~40° knee)
+     12. LONG-LEVER SINGLE-LEG HAMSTRING BRIDGE (Working left knee at true ~40°
+         flexion, dorsiflexed heel dig, 90/90 opposite leg, crisp straight line
+         with posterior pelvic tilt & zero lumbar hyperextension!)
      ========================================================================= */
   long_lever_bridge: {
     order: 'up-first',
-    camera: { pos: [2.05, 0.92, 1.32], target: [0.0, 0.28, 0.06] },
+    camera: { pos: [2.11, 0.84, 0.96], target: [0.0, 0.26, 0.12] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = hips down on mat, 1 = hips bridged high
+      const p = phaseInfo.progress; // 0 = pelvis on mat, 1 = straight knee-hip-shoulder line
       props.mat.visible = true;
+      props.mat.position.set(0, 0.008, 0.0);
 
-      // Upper back/shoulders anchored on mat around z = -0.48, y = 0.12
+      // Upper back/scapulae anchored heavily on mat (never on neck!)
       const shoulderZ = -0.48;
-      const shoulderY = 0.12;
-      const torsoLen = 0.44;
-      // Angle of torso from horizontal: 2° at rest -> 34° bridged!
-      const bridgeAngle = lerp(0.03, 0.56, p);
+      const shoulderY = 0.115;
+      const torsoLen = 0.485;
+      // Straight diagonal shoulder-hip-knee line (25° at peak; zero lumbar hyperextension!)
+      const bridgeAngle = lerp(0.01, 0.44, p);
 
-      // Pelvis is toward +Z and UP from shoulders; head rests on mat toward -Z
       rig.pelvis.position.set(
         0,
         shoulderY + torsoLen * Math.sin(bridgeAngle),
         shoulderZ + torsoLen * Math.cos(bridgeAngle)
       );
-      // Lying supine (face UP, shoulders grounded lower than lifted hips): rx = -(PI/2 + bridgeAngle)
       rig.pelvis.rotation.set(-(Math.PI / 2 + bridgeAngle), 0, 0);
-      rig.spineLower.rotation.set(lerp(0.03, -0.04, p), 0, 0);
-      rig.spineUpper.rotation.set(lerp(0.03, 0.14, p), 0, 0); // Shoulders stay flush on mat
-      rig.neck.rotation.set(lerp(0.10, 0.34, p), 0, 0); // Head stays resting on mat
+      // Subtle posterior pelvic tilt (ribs knitted down) + upper back flush on mat
+      rig.spineLower.rotation.set(lerp(0.02, 0.04, p), 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.02, 0.18, p), 0, 0);
+      rig.neck.rotation.set(lerp(0.08, 0.24, p), 0, 0);
 
-      // Working LEFT leg: heel dug into mat far out (~40° knee bend at top!)
-      _tL.set(0.11, 0.07, 0.68);
-      _pL.set(0.11, 0.85, 0.32); // Knee points upward
+      // Working LEFT leg: heel planted far out at z = 0.72 -> exact ~40° knee flexion at peak!
+      _tL.set(0.11, 0.072, 0.72);
+      _pL.set(0.11, 0.86, 0.34);
       solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
-      rig.leftFoot.rotation.set(-0.48, 0, 0); // Toes pulled up, heel dug in!
+      rig.leftFoot.rotation.set(-0.56, 0, 0); // Strongly dorsiflexed -> heel-only dig!
+      setToes(rig, -0.12, 0.0);
 
-      // Non-working RIGHT leg: lifted off floor (knee bent ~85° in air)
-      rig.rightHip.rotation.set(lerp(-1.45, -1.78, p), 0, -0.06);
-      rig.rightKnee.rotation.set(1.42, 0, 0);
-      rig.rightFoot.rotation.set(-0.20, 0, 0);
+      // Opposite RIGHT leg held steady 90/90 tabletop in air (vertical thigh, horizontal shin — zero ceiling kick!)
+      rig.rightHip.rotation.set(lerp(-1.28, -1.48, p), 0, -0.05);
+      rig.rightKnee.rotation.set(1.52, 0, 0);
+      rig.rightFoot.rotation.set(-0.14, 0, 0);
 
-      // Arms resting flat on mat at sides for stability
-      _tL.set(0.32, 0.05, -0.02);
-      _tR.set(-0.32, 0.05, -0.02);
-      _pL.set(0.36, 0.04, -0.26);
-      _pR.set(-0.36, 0.04, -0.26);
+      // Arms resting flat on mat beside hips for light stability
+      _tL.set(0.32, 0.038, -0.02);
+      _tR.set(-0.32, 0.038, -0.02);
+      _pL.set(0.36, 0.046, -0.26);
+      _pR.set(-0.36, 0.046, -0.26);
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      alignHandFlatOnFloor(rig.leftHand, 1, 0.14, 0.99);
+      alignHandFlatOnFloor(rig.rightHand, -1, -0.14, 0.99);
+      setHand(rig, 'both', 'flat');
     },
   },
 
   /* =========================================================================
-     13. BENT-KNEE CALF RAISE (Seated 90°, dumbbells on knees, raising heels)
+     13. SEATED BENT-KNEE CALF RAISE (90° soleus isolation, dumbbells rising
+         squarely on distal thighs, articulated toes bending backward so
+         forefeet stay 100% glued to the studio floor!)
      ========================================================================= */
   bent_knee_calf_raise: {
     order: 'up-first',
-    camera: { pos: [1.72, 0.92, 1.55], target: [0.0, 0.48, 0.16] },
+    camera: { pos: [2.05, 1.06, 1.98], target: [0.0, 0.62, 0.14] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = heels flat/low, 1 = heels raised high on balls of feet
+      const p = phaseInfo.progress; // 0 = heels flat on floor, 1 = high soleus heel raise
       props.bench.visible = true;
       props.bench.position.set(0, 0, -0.10);
       props.bench.scale.set(1.0, 1.0, 0.70);
       props.leftDumbbell.visible = true;
       props.rightDumbbell.visible = true;
 
-      // Seated upright on bench
+      // Upright seated posture on bench
       rig.pelvis.position.set(0, 0.51, -0.04);
-      rig.pelvis.rotation.set(0.04, 0, 0);
-      rig.spineLower.rotation.set(0.05, 0, 0);
-      rig.spineUpper.rotation.set(0.04, 0, 0);
-      rig.neck.rotation.set(-0.08, 0, 0);
+      rig.pelvis.rotation.set(0.03, 0, 0);
+      rig.spineLower.rotation.set(0.04, 0, 0);
+      rig.spineUpper.rotation.set(0.03, 0, 0);
+      rig.neck.rotation.set(-0.07, 0, 0);
+      setScapula(rig, 0, -0.012, -0.006);
 
-      // As heels lift by ~0.095m, ankles rise cleanly above balls of feet
-      const heelLift = lerp(0.0, 0.095, p);
+      // Exact metatarsal-hinge geometry: toe pivot stays 100% anchored on floor as heel rises!
+      const plantar = lerp(0.0, 0.64, p); // 0° -> 37° soleus plantarflexion
+      const heelLift = 0.106 * Math.sin(plantar); // Exact vertical lift for 0.106m ankle-to-ball span
       const ankleY = RIG_DIMS.FOOT_HEIGHT + heelLift;
-      const ankleZ = lerp(0.41, 0.39, p);
+      const ankleZ = 0.40 + 0.106 * (1 - Math.cos(plantar));
 
       _tL.set(0.13, ankleY, ankleZ);
       _tR.set(-0.13, ankleY, ankleZ);
-      _pL.set(0.13, 0.65, 0.85);
-      _pR.set(-0.13, 0.65, 0.85);
+      _pL.set(0.13, 0.65, 0.88);
+      _pR.set(-0.13, 0.65, 0.88);
       solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
       solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
 
-      // Foot plantarflexes cleanly so forefoot stays grounded while heel lifts!
-      const plantar = lerp(0.0, 0.58, p);
+      // Foot plantarflexes UP while toes bend equally BACKWARD (dorsiflex) -> toes glued flat to floor!
       rig.leftFoot.rotation.set(plantar, 0, 0);
       rig.rightFoot.rotation.set(plantar, 0, 0);
+      setToes(rig, -plantar * 0.94, -plantar * 0.94);
 
-      // Hands hold dumbbells resting squarely on top of the knees (rising with calves!)
-      const kneeTopY = 0.58 + heelLift * 0.96;
-      const kneeTopZ = 0.33;
-      _tL.set(0.16, kneeTopY, kneeTopZ);
-      _tR.set(-0.16, kneeTopY, kneeTopZ);
-      _pL.set(0.32, 0.72, 0.05);
-      _pR.set(-0.32, 0.72, 0.05);
+      // Hands hold dumbbells squarely atop distal thighs/knees rising vertically in lockstep
+      const kneeTopY = 0.565 + heelLift * 0.98;
+      const kneeTopZ = 0.34;
+      _tL.set(0.15, kneeTopY, kneeTopZ);
+      _tR.set(-0.15, kneeTopY, kneeTopZ);
+      _pL.set(0.32, 0.72, 0.04);
+      _pR.set(-0.32, 0.72, 0.04);
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
 
@@ -823,454 +1043,522 @@ export const EXERCISE_ANIMATIONS = {
       props.rightDumbbell.position.set(0, -0.05, 0.02);
       props.leftDumbbell.rotation.set(0, 0, Math.PI / 2);
       props.rightDumbbell.rotation.set(0, 0, Math.PI / 2);
+      setHand(rig, 'both', 'grip');
     },
   },
 
   /* =========================================================================
-     14. WALL TIBIALIS RAISE (Leaning back against wall, lifting toes to shins)
+     14. WALL TIBIALIS RAISE (Smoothly leaned against wall, heels stepped out,
+         straight soft knees, pronounced forefoot dorsiflexion + extra toe pull!)
      ========================================================================= */
   wall_tibialis: {
     order: 'up-first',
-    camera: { pos: [1.72, 0.82, 1.62], target: [0.0, 0.62, -0.05] },
+    camera: { pos: [2.15, 1.05, 2.25], target: [0.0, 0.84, -0.04] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = toes relaxed down, 1 = maximal dorsiflexion
+      const p = phaseInfo.progress; // 0 = feet flat on floor, 1 = maximal forefoot dorsiflexion
       props.wall.visible = true;
 
-      // Upper back & glutes resting cleanly against wall (front face at z = -0.40)
-      const leanBack = -0.30; // ~17° backward lean against wall
-      rig.pelvis.position.set(0, 0.89, -0.28);
+      // Back & glutes smoothly resting against vertical wall (front face z = -0.40)
+      const leanBack = -0.34; // ~20° backward wall lean
+      rig.pelvis.position.set(0, 0.84, -0.305);
       rig.pelvis.rotation.set(leanBack, 0, 0);
-      // Spine rests vertical/flush along wall
-      rig.spineLower.rotation.set(0.24, 0, 0);
-      rig.spineUpper.rotation.set(0.06, 0, 0);
-      rig.neck.rotation.set(0.08, 0, 0);
+      rig.spineLower.rotation.set(0.26, 0, 0);
+      rig.spineUpper.rotation.set(0.08, 0, 0);
+      rig.neck.rotation.set(0.04, 0, 0);
+      setScapula(rig, 0, -0.010, -0.008);
 
-      // Straight legs reaching forward to heels on floor (z = +0.26)
-      _tL.set(0.11, RIG_DIMS.FOOT_HEIGHT, 0.26);
-      _tR.set(-0.11, RIG_DIMS.FOOT_HEIGHT, 0.26);
-      _pL.set(0.11, 0.52, 0.55);
-      _pR.set(-0.11, 0.52, 0.55);
+      // Heels stepped cleanly forward (~0.45m ahead of wall); knees straight with tiny protective unlock
+      _tL.set(0.12, RIG_DIMS.FOOT_HEIGHT, 0.05);
+      _tR.set(-0.12, RIG_DIMS.FOOT_HEIGHT, 0.05);
+      _pL.set(0.12, 0.46, 0.55);
+      _pR.set(-0.12, 0.46, 0.55);
       solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
       solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
 
-      // Pronounced, crystal-clear ankle dorsiflexion (toes pull up toward shins!)
-      const dorsi = lerp(0.16, -0.62, p);
+      // Shin leans ~24° back -> +0.40 places foot flat on floor at p=0; -0.36 pulls forefoot high at p=1!
+      const dorsi = lerp(0.40, -0.36, p);
       rig.leftFoot.rotation.set(dorsi, 0, 0);
       rig.rightFoot.rotation.set(dorsi, 0, 0);
+      setToes(rig, -0.18 * p, -0.18 * p); // Extra toe pull toward shins!
 
-      // Arms relaxed gently by sides against wall
+      // Arms relaxed open against wall beside hips
       rig.leftShoulder.rotation.order = 'XZY';
       rig.rightShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(0.06, 0, 0.14);
-      rig.rightShoulder.rotation.set(0.06, 0, -0.14);
-      rig.leftElbow.rotation.set(-0.18, 0, 0);
-      rig.rightElbow.rotation.set(-0.18, 0, 0);
+      rig.leftShoulder.rotation.set(0.05, 0, 0.14);
+      rig.rightShoulder.rotation.set(0.05, 0, -0.14);
+      rig.leftElbow.rotation.set(-0.16, 0, 0);
+      rig.rightElbow.rotation.set(-0.16, 0, 0);
+      setHand(rig, 'both', 'open');
     },
   },
 
   /* =========================================================================
-     15. WALL SIT (Isometric! Back flat against wall, ~112° knee angle, breathing)
+     15. WALL SIT (Isometric! Safe exact 115° included knee angle = 65° flexion,
+         strictly vertical shins, back flat on wall, arms off thighs, breathing!)
      ========================================================================= */
   wall_sit: {
     order: 'iso',
-    camera: { pos: [1.85, 1.05, 1.65], target: [0.0, 0.72, -0.05] },
+    camera: { pos: [2.18, 1.12, 2.15], target: [0.0, 0.78, -0.05] },
     animate(rig, props, t, phaseInfo) {
       props.wall.visible = true;
-      const breath = Math.sin(phaseInfo.elapsed * 2.1);
+      const breath = Math.sin(phaseInfo.elapsed * 1.65);
 
-      // Back flush against wall at z = -0.40, knees at ~112° (knee-friendly angle)
-      rig.pelvis.position.set(0, 0.65, -0.28);
+      // Back flush against wall (z = -0.40); exact 115.0° included knee angle (65° flexion)
+      // Thighs slope gently down 25° from hips (y=0.66) to knees (y=0.48), shins dead-vertical!
+      rig.pelvis.position.set(0, 0.682, -0.305);
       rig.pelvis.rotation.set(0, 0, 0);
-      rig.spineLower.rotation.set(-0.02 + breath * 0.008, 0, 0);
-      rig.spineUpper.rotation.set(-0.02 + breath * 0.014, 0, 0);
+      rig.spineLower.rotation.set(-0.01 + breath * 0.006, 0, 0);
+      rig.spineUpper.rotation.set(-0.01 + breath * 0.012, 0, 0);
       rig.neck.rotation.set(0.02, 0, 0);
+      setScapula(rig, -0.006, -0.010, -0.010);
 
-      // Feet planted squarely on floor in front of knees
-      _tL.set(0.13, RIG_DIMS.FOOT_HEIGHT, 0.14);
-      _tR.set(-0.13, RIG_DIMS.FOOT_HEIGHT, 0.14);
-      _pL.set(0.14, 0.56, 0.75);
-      _pR.set(-0.14, 0.56, 0.75);
+      // Vertical shins directly above ankles (x = ±0.13, z = +0.085, 0° knee valgus)
+      _tL.set(0.13, RIG_DIMS.FOOT_HEIGHT, 0.085);
+      _tR.set(-0.13, RIG_DIMS.FOOT_HEIGHT, 0.085);
+      _pL.set(0.13, 0.50, 0.75);
+      _pR.set(-0.13, 0.50, 0.75);
       solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
       solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
-      keepFootFlatWorld(rig.leftFoot, 0.04);
-      keepFootFlatWorld(rig.rightFoot, 0.04);
+      keepFootFlatWorld(rig.leftFoot, 0.0);
+      keepFootFlatWorld(rig.rightFoot, 0.0);
 
-      // Arms resting calmly against wall at sides (no hands pushing on thighs)
+      // Arms relaxed freely at sides against wall (NEVER pushing on thighs/knees!)
       rig.leftShoulder.rotation.order = 'XZY';
       rig.rightShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(0.05, 0, 0.14 + breath * 0.01);
-      rig.rightShoulder.rotation.set(0.05, 0, -0.14 - breath * 0.01);
-      rig.leftElbow.rotation.set(-0.28, 0, 0);
-      rig.rightElbow.rotation.set(-0.28, 0, 0);
+      rig.leftShoulder.rotation.set(0.04, 0, 0.14 + breath * 0.008);
+      rig.rightShoulder.rotation.set(0.04, 0, -0.14 - breath * 0.008);
+      rig.leftElbow.rotation.set(-0.24, 0, 0);
+      rig.rightElbow.rotation.set(-0.24, 0, 0);
+      setHand(rig, 'both', 'open');
     },
   },
 
   /* =========================================================================
-     16. SIDE-LYING HIP ABDUCTION (Lying on right side, top left leg raising)
+     16. SIDE-LYING HIP ABDUCTION (Pelvis locked vertically with 3.5° forward
+         bias, top leg -8° behind midline, neutral/slightly-down toes, capped
+         cleanly at 35° pure glute medius peak with zero lumbar hitching!)
      ========================================================================= */
   hip_abduction: {
     order: 'up-first',
-    camera: { pos: [0.42, 0.92, 2.25], target: [0.0, 0.30, 0.0] },
+    camera: { pos: [0.35, 1.05, 2.75], target: [0.0, 0.34, 0.0] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = legs together, 1 = top leg raised cleanly ~45°
+      const p = phaseInfo.progress; // 0 = hovering in tension, 1 = crisp 35° glute medius peak
       props.mat.visible = true;
-      props.mat.rotation.set(0, Math.PI / 2, 0); // Align mat along X axis for clean front view!
+      props.mat.rotation.set(0, Math.PI / 2, 0);
 
-      // Lying on RIGHT side along X-axis: head toward -X, feet toward +X, front facing +Z
-      // Pelvis rotated rz = +PI/2 puts local +Y (head) along -X and local +X (left) along +Y (UP)!
-      rig.pelvis.position.set(0.02, 0.16, 0);
-      rig.pelvis.rotation.set(0, 0, Math.PI / 2);
-      rig.spineLower.rotation.set(0, 0, -0.02);
-      rig.spineUpper.rotation.set(0, 0, -0.04);
-      rig.neck.rotation.set(0, 0, -0.12); // Head propped gently
+      // Lying cleanly on RIGHT side along X-axis (head at -X, feet at +X, front facing +Z)
+      // Slight +0.06 rad forward roll keeps pelvis locked strictly vertical (zero roll back!)
+      rig.pelvis.position.set(0.02, 0.155, 0);
+      rig.pelvis.rotation.set(0.06, 0, Math.PI / 2);
+      // Spine strictly horizontal & immobile (zero QL waist hitching!)
+      rig.spineLower.rotation.set(0, 0, 0.0);
+      rig.spineUpper.rotation.set(0, 0, -0.02);
+      rig.neck.rotation.set(0, 0, -0.10);
 
-      // Top working LEFT leg: straight, raising cleanly toward ceiling (+Y = local +X = +rz!)
+      // Working top LEFT leg: -8° hip extension (+0.14 rx), slight internal rotation (-0.09 ry ->
+      // toes neutral/slightly down toward mat!), raising cleanly to 35° (0.61 rad) peak!
       rig.leftHip.rotation.order = 'XZY';
-      rig.leftHip.rotation.set(0.04, 0.04, lerp(0.05, 0.78, p)); // 3° -> 45° abduction
+      rig.leftHip.rotation.set(0.14, -0.09, lerp(0.05, 0.61, p));
       rig.leftKnee.rotation.set(0.04, 0, 0);
-      rig.leftFoot.rotation.set(-0.18, 0, 0); // Ankle neutral/dorsiflexed
+      rig.leftFoot.rotation.set(-0.18, 0, 0);
 
-      // Bottom RIGHT leg: slightly bent for ground stability
+      // Bottom RIGHT leg bent 45° hip / 75° knee for wide ground stability
       rig.rightHip.rotation.order = 'XZY';
-      rig.rightHip.rotation.set(-0.42, 0, -0.04);
-      rig.rightKnee.rotation.set(0.68, 0, 0);
+      rig.rightHip.rotation.set(-0.78, 0, -0.04);
+      rig.rightKnee.rotation.set(1.30, 0, 0);
 
       // Bottom RIGHT arm bent under head on mat
       rig.rightShoulder.rotation.order = 'XZY';
-      rig.rightShoulder.rotation.set(-0.25, 0, -2.55);
+      rig.rightShoulder.rotation.set(-0.22, 0, -2.55);
       rig.rightElbow.rotation.set(-1.55, 0, 0);
 
-      // Top LEFT hand resting lightly on mat in front of chest for balance
-      _tL.set(-0.22, 0.05, 0.24);
-      _pL.set(-0.34, 0.36, 0.26);
+      // Top LEFT stabilizing hand planted flat on mat in front of chest
+      _tL.set(-0.22, 0.038, 0.24);
+      _pL.set(-0.34, 0.34, 0.26);
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
+      alignHandFlatOnFloor(rig.leftHand, 1, 0.0, 1.0);
+
+      setHand(rig, 'left', 'flat');
+      setHand(rig, 'right', 'open');
     },
   },
 
   /* =========================================================================
-     17. SINGLE-LEG BALANCE REACH (Ankle & hip stability hinge + forward/side reach)
+     17. SINGLE-LEG BALANCE REACH (Solid left-foot tripod with 0° knee valgus,
+         controlled alternating anterior + posterolateral hip hinge & reach!)
      ========================================================================= */
   balance_reach: {
     order: 'up-first',
-    camera: { pos: [1.55, 1.15, 2.25], target: [0.0, 0.85, 0.0] },
+    camera: { pos: [1.66, 1.38, -1.68], target: [0.02, 0.74, 0.04] },
     animate(rig, props, t, phaseInfo) {
       const p = phaseInfo.progress; // 0 = tall single-leg balance, 1 = controlled reach
       const isForwardReach = (phaseInfo.cycleIndex % 2) === 0;
 
-      // Standing on LEFT leg, slight drop as standing knee bends ~15°
-      const pelvisY = lerp(RIG_DIMS.PELVIS_STAND_Y, RIG_DIMS.PELVIS_STAND_Y - 0.07, p);
-      rig.pelvis.position.set(0.06, pelvisY, lerp(0, -0.05, p));
-      rig.pelvis.rotation.set(lerp(0.03, isForwardReach ? 0.34 : 0.16, p), 0, lerp(0.02, isForwardReach ? 0.03 : 0.06, p));
-      rig.spineLower.rotation.set(lerp(0, 0.08, p), 0, 0);
-      rig.neck.rotation.set(lerp(0, -0.22, p), 0, 0);
+      // Controlled stance knee flexion & hip hinge; pelvis stays level (zero drop!)
+      const pelvisY = lerp(RIG_DIMS.PELVIS_STAND_Y - 0.01, RIG_DIMS.PELVIS_STAND_Y - 0.11, p);
+      rig.pelvis.position.set(0.02, pelvisY, lerp(0, isForwardReach ? -0.06 : -0.09, p));
+      rig.pelvis.rotation.set(
+        lerp(0.03, isForwardReach ? 0.34 : 0.48, p),
+        0,
+        0
+      );
+      rig.spineLower.rotation.set(lerp(0, 0.04, p), 0, 0);
+      rig.spineUpper.rotation.set(0, 0, 0);
+      rig.neck.rotation.set(lerp(0, isForwardReach ? -0.22 : -0.32, p), 0, 0);
+      setScapula(rig, -0.008, -0.012, -0.010);
 
-      // Lock standing LEFT foot 100% flat on floor
-      _tL.set(0.08, RIG_DIMS.FOOT_HEIGHT, 0);
-      _pL.set(0.08, 0.48, 0.65);
+      // Stance LEFT foot locked 100% flat on floor; knee tracks straight over 2nd-3rd toe (0° valgus!)
+      _tL.set(0.09, RIG_DIMS.FOOT_HEIGHT, 0);
+      _pL.set(0.09, 0.48, 0.68);
       solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
-      keepFootFlatWorld(rig.leftFoot, lerp(0, -0.18, p));
+      keepFootFlatWorld(rig.leftFoot, lerp(-0.02, -0.32, p));
 
-      // Free RIGHT leg performs controlled reach (back on even cycles, out to side on odd cycles)
+      // Free RIGHT leg executes controlled multi-directional reach (anterior toe-kiss / posterolateral reach)
       rig.rightHip.rotation.order = 'XZY';
       if (isForwardReach) {
-        rig.rightHip.rotation.set(lerp(-0.14, 0.36, p), 0, -0.06);
-        rig.rightKnee.rotation.set(lerp(0.28, 0.18, p), 0, 0);
+        rig.rightHip.rotation.set(lerp(-0.14, -0.58, p), 0, -0.06);
+        rig.rightKnee.rotation.set(lerp(0.24, 0.08, p), 0, 0);
+        rig.rightFoot.rotation.set(0.32, 0, 0);
       } else {
-        rig.rightHip.rotation.set(-0.08, 0, lerp(-0.10, -0.58, p));
-        rig.rightKnee.rotation.set(lerp(0.24, 0.12, p), 0, 0);
+        rig.rightHip.rotation.set(lerp(-0.10, 0.30, p), 0, lerp(-0.08, -0.52, p));
+        rig.rightKnee.rotation.set(lerp(0.24, 0.10, p), 0, 0);
+        rig.rightFoot.rotation.set(0.30, 0, 0);
       }
 
-      // Arms counterbalance cleanly (opposite arm reaches forward, left arm out slightly)
+      // Athletic balance arms out naturally
       rig.leftShoulder.rotation.order = 'XZY';
       rig.rightShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(lerp(-0.12, -0.45, p), 0, lerp(0.28, 0.62, p));
-      rig.rightShoulder.rotation.set(lerp(-0.12, isForwardReach ? -1.35 : -0.45, p), 0, lerp(-0.28, isForwardReach ? -0.12 : -0.62, p));
-      rig.leftElbow.rotation.set(-0.28, 0, 0);
-      rig.rightElbow.rotation.set(-0.22, 0, 0);
+      rig.leftShoulder.rotation.set(lerp(-0.12, -0.36, p), 0, lerp(0.36, 0.72, p));
+      rig.rightShoulder.rotation.set(lerp(-0.12, isForwardReach ? -0.42 : -0.68, p), 0, lerp(-0.36, -0.68, p));
+      rig.leftElbow.rotation.set(-0.26, 0, 0);
+      rig.rightElbow.rotation.set(-0.26, 0, 0);
+      setHand(rig, 'both', 'open');
     },
   },
 
   /* =========================================================================
-     18. BIRD-DOG (Quadruped, opposite arm & leg extend straight with long hold)
+     18. MCGILL BIRD-DOG (0° strict horizontal heel-drive — NEVER kicking high!,
+         clenched fist thumb-up reaching horizontally, 100% flat neutral spine!)
      ========================================================================= */
   bird_dog: {
     order: 'up-first',
-    camera: { pos: [1.98, 1.02, 1.52], target: [0.0, 0.42, 0.0] },
+    camera: { pos: [1.62, 1.38, -1.45], target: [0.0, 0.40, 0.0] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = all-fours tabletop, 1 = full opposite extension hold
+      const p = phaseInfo.progress; // 0 = quadruped tabletop, 1 = McGill horizontal hold
       props.mat.visible = true;
+      props.mat.position.set(0, 0.008, 0.0);
 
       const leftArmActive = (phaseInfo.cycleIndex % 2) === 0;
 
-      // Neutral horizontal tabletop torso (zero lumbar sag!)
-      rig.pelvis.position.set(0, 0.56, -0.22);
-      rig.pelvis.rotation.set(Math.PI / 2, 0, 0);
-      rig.spineLower.rotation.set(0.02, 0, 0);
-      rig.spineUpper.rotation.set(0.02, 0, 0);
-      rig.neck.rotation.set(-0.12, 0, 0); // Neutral gaze down at mat
+      // 100% flat neutral quadruped spine & level pelvis ("coffee cup on lower back")
+      // Pelvis height 0.495m plants kneecap flush on mat (0.018m); subtle 8.5° anatomical slope
+      // accounts for arm > thigh length so planted arm locks straight under shoulder!
+      const quadSlope = 0.15;
+      rig.pelvis.position.set(0, 0.495, -0.22);
+      rig.pelvis.rotation.set(Math.PI / 2 - quadSlope, 0, 0);
+      rig.spineLower.rotation.set(0.0, 0, 0);
+      rig.spineUpper.rotation.set(0.0, 0, 0);
+      rig.neck.rotation.set(-0.08, 0, 0); // Neutral gaze straight down at mat
 
-      // Grounded coordinates (hands directly under shoulders, knees directly under hips)
-      const handZ = 0.30;
-      const handY = 0.04;
-      const kneeZ = -0.24;
-      const kneeY = 0.07;
+      const handZ = 0.27;
+      const handY = 0.038;
 
-      // Helper to ground a hand cleanly
+      // Stance scapula pushes floor away (zero winging/sag); reaching scapula stays packed down
+      setScapula(rig, 0, leftArmActive ? -0.012 : 0, leftArmActive ? 0 : 0.016, 'left');
+      setScapula(rig, 0, leftArmActive ? 0 : -0.012, leftArmActive ? 0.016 : 0, 'right');
+
       const plantHand = (isLeft) => {
-        const sx = isLeft ? 0.19 : -0.19;
+        const sx = isLeft ? 0.20 : -0.20;
         _tL.set(sx, handY, handZ);
-        _pL.set(sx * 1.15, 0.32, handZ - 0.35);
+        _pL.set(sx * 1.12, 0.32, handZ - 0.36);
         solveTwoBoneLimb(
           isLeft ? rig.leftShoulder : rig.rightShoulder,
           isLeft ? rig.leftElbow : rig.rightElbow,
           RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm'
         );
-        (isLeft ? rig.leftHand : rig.rightHand).rotation.set(-1.25, 0, 0);
+        alignHandFlatOnFloor(isLeft ? rig.leftHand : rig.rightHand, isLeft ? 1 : -1, 0, 1);
+        setHand(rig, isLeft ? 'left' : 'right', 'flat');
       };
 
-      // Helper to ground a knee cleanly (thigh vertical, shin flat back on mat)
       const plantLeg = (isLeft) => {
         const hip = isLeft ? rig.leftHip : rig.rightHip;
         const knee = isLeft ? rig.leftKnee : rig.rightKnee;
         const foot = isLeft ? rig.leftFoot : rig.rightFoot;
-        hip.rotation.set(-1.55, 0, 0); // Thigh points straight down from horizontal pelvis
-        knee.rotation.set(1.55, 0, 0); // Shin lies flat backward on mat
-        foot.rotation.set(0.75, 0, 0);
+        const toes = isLeft ? rig.leftToes : rig.rightToes;
+        hip.rotation.set(-1.57 + quadSlope, 0, 0); // Thigh strictly vertical down to mat
+        knee.rotation.set(1.57, 0, 0); // Shin lies flat backward on mat
+        foot.rotation.set(0.06, 0, 0); // Tucked toes for crisp quadruped anchor
+        if (toes) toes.rotation.set(-0.82, 0, 0);
       };
 
       if (leftArmActive) {
-        // Right hand + Left knee stay planted
         plantHand(false);
         plantLeg(true);
 
-        // Left arm extends smoothly from floor up straight forward along ear!
-        _tL.set(0.19, lerp(handY, 0.62, p), lerp(handZ, 0.88, p));
-        _pL.set(0.24, lerp(0.32, 0.48, p), lerp(handZ - 0.35, 0.56, p));
+        // Left clenched fist reaches STRICTLY HORIZONTAL (y = 0.56, thumb-up irradiation!)
+        _tL.set(0.20, lerp(handY, 0.56, p), lerp(handZ, 0.83, p));
+        _pL.set(0.22, lerp(0.32, 0.45, p), lerp(handZ - 0.36, 0.52, p));
         solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
-        rig.leftHand.rotation.set(lerp(-1.25, 0, p), 0, 0);
+        if (p < 0.08) {
+          alignHandFlatOnFloor(rig.leftHand, 1, 0, 1);
+          setHand(rig, 'left', 'flat');
+        } else {
+          rig.leftHand.rotation.set(0, 0, 0);
+          setHand(rig, 'left', 'grip');
+        }
 
-        // Right leg extends straight backward (heel pushing back, hip level)
-        rig.rightHip.rotation.set(lerp(-1.55, 0.02, p), 0, 0);
-        rig.rightKnee.rotation.set(lerp(1.55, 0.04, p), 0, 0);
-        rig.rightFoot.rotation.set(lerp(0.75, -0.25, p), 0, 0);
+        // Right leg: 0° world horizontal heel-drive (straight line heel-to-skull, NEVER kicked above hip!)
+        rig.rightHip.rotation.set(lerp(-1.57 + quadSlope, quadSlope, p), 0, 0);
+        rig.rightKnee.rotation.set(lerp(1.57, 0.03, p), 0, 0);
+        rig.rightFoot.rotation.set(lerp(0.06, -0.22, p), 0, 0); // Dorsiflexed heel push back!
+        if (rig.rightToes) rig.rightToes.rotation.set(lerp(-0.82, 0, p), 0, 0);
       } else {
-        // Left hand + Right knee stay planted
         plantHand(true);
         plantLeg(false);
 
-        // Right arm extends straight forward
-        _tR.set(-0.19, lerp(handY, 0.62, p), lerp(handZ, 0.88, p));
-        _pR.set(-0.24, lerp(0.32, 0.48, p), lerp(handZ - 0.35, 0.56, p));
+        // Right clenched fist reaches strictly horizontal
+        _tR.set(-0.20, lerp(handY, 0.56, p), lerp(handZ, 0.83, p));
+        _pR.set(-0.22, lerp(0.32, 0.45, p), lerp(handZ - 0.36, 0.52, p));
         solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
-        rig.rightHand.rotation.set(lerp(-1.25, 0, p), 0, 0);
+        if (p < 0.08) {
+          alignHandFlatOnFloor(rig.rightHand, -1, 0, 1);
+          setHand(rig, 'right', 'flat');
+        } else {
+          rig.rightHand.rotation.set(0, 0, 0);
+          setHand(rig, 'right', 'grip');
+        }
 
-        // Left leg extends straight backward
-        rig.leftHip.rotation.set(lerp(-1.55, 0.02, p), 0, 0);
-        rig.leftKnee.rotation.set(lerp(1.55, 0.04, p), 0, 0);
-        rig.leftFoot.rotation.set(lerp(0.75, -0.25, p), 0, 0);
+        // Left leg: 0° world horizontal heel-drive
+        rig.leftHip.rotation.set(lerp(-1.57 + quadSlope, quadSlope, p), 0, 0);
+        rig.leftKnee.rotation.set(lerp(1.57, 0.03, p), 0, 0);
+        rig.leftFoot.rotation.set(lerp(0.06, -0.22, p), 0, 0);
+        if (rig.leftToes) rig.leftToes.rotation.set(lerp(-0.82, 0, p), 0, 0);
       }
     },
   },
 
   /* =========================================================================
-     19. REVERSE CRUNCH (Supine on mat, curling pelvis & knees smoothly to chest)
+     19. REVERSE CRUNCH (True posterior pelvic tilt curling tailbone ~10cm off
+         mat toward ribs, fixed ~95° knees, upper back & head glued to mat!)
      ========================================================================= */
   reverse_crunch: {
     order: 'up-first',
-    camera: { pos: [1.98, 1.05, 1.18], target: [0.0, 0.32, 0.06] },
+    camera: { pos: [1.68, 1.04, 1.34], target: [0.0, 0.28, 0.04] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = start knees 90°, 1 = pelvis & knees curled toward chest
+      const p = phaseInfo.progress; // 0 = knees ~95° active PPT, 1 = tailbone curled 10cm off mat
       props.mat.visible = true;
+      props.mat.position.set(0, 0.008, 0.0);
 
-      // Keep upper back anchored on mat while pelvis curls upward off mat!
-      // Supine: head at -Z, legs at +Z
-      rig.pelvis.position.set(0, lerp(0.11, 0.25, p), lerp(0.05, -0.02, p));
-      // Pelvis tilts strongly upward (posterior pelvic tilt)
-      rig.pelvis.rotation.set(lerp(-Math.PI / 2, -Math.PI / 2 - 0.62, p), 0, 0);
-      // Spine counter-flexes so upper thorax & head remain solidly on the mat!
-      rig.spineLower.rotation.set(lerp(0.04, 0.34, p), 0, 0);
-      rig.spineUpper.rotation.set(lerp(0.04, 0.32, p), 0, 0);
-      rig.neck.rotation.set(0.14, 0, 0);
+      // Sacrum/tailbone peels cleanly 10cm vertically off mat via true posterior pelvic tilt
+      rig.pelvis.position.set(0, lerp(0.105, 0.205, p), lerp(0.04, -0.02, p));
+      rig.pelvis.rotation.set(lerp(-Math.PI / 2 - 0.08, -Math.PI / 2 - 0.56, p), 0, 0);
 
-      // Knees bent ~95° curling smoothly toward chest
-      const hipFlex = lerp(-1.32, -2.02, p);
-      const kneeFlex = lerp(1.62, 1.95, p);
+      // Lumbar segments flex sequentially while upper thorax, scapulae & head stay 100% glued to mat!
+      rig.spineLower.rotation.set(lerp(0.06, 0.28, p), 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.05, 0.26, p), 0, 0);
+      rig.neck.rotation.set(0.12, 0, 0);
+
+      // Fixed ~95° knee angle (zero shin kicking / hip-flexor pendulum swing!)
+      const hipFlex = lerp(-1.44, -1.92, p);
+      const kneeFlex = lerp(1.64, 1.72, p);
       rig.leftHip.rotation.set(hipFlex, 0, 0.04);
       rig.rightHip.rotation.set(hipFlex, 0, -0.04);
       rig.leftKnee.rotation.set(kneeFlex, 0, 0);
       rig.rightKnee.rotation.set(kneeFlex, 0, 0);
-      rig.leftFoot.rotation.set(-0.20, 0, 0);
-      rig.rightFoot.rotation.set(-0.20, 0, 0);
+      rig.leftFoot.rotation.set(0.24, 0, 0);
+      rig.rightFoot.rotation.set(0.24, 0, 0);
 
-      // Arms anchored flat on mat beside body for lumbar control
-      _tL.set(0.32, 0.04, 0.02);
-      _tR.set(-0.32, 0.04, 0.02);
-      _pL.set(0.36, 0.04, -0.24);
-      _pR.set(-0.36, 0.04, -0.24);
+      // Flat palms resting calmly on mat beside body for light anti-rock control
+      _tL.set(0.32, 0.038, 0.02);
+      _tR.set(-0.32, 0.038, 0.02);
+      _pL.set(0.36, 0.046, -0.24);
+      _pR.set(-0.36, 0.046, -0.24);
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      alignHandFlatOnFloor(rig.leftHand, 1, 0.14, 0.99);
+      alignHandFlatOnFloor(rig.rightHand, -1, -0.14, 0.99);
+      setHand(rig, 'both', 'flat');
     },
   },
 
   /* =========================================================================
-     20. SIDE PLANK (Isometric! Propped on forearm, straight side line)
+     20. MCGILL SIDE PLANK (Isometric! Propped on right elbow strictly beneath
+         shoulder, rigid straight side body line, top hand on hip, breathing!)
      ========================================================================= */
   side_plank: {
     order: 'iso',
-    camera: { pos: [0.32, 0.92, 2.25], target: [0.06, 0.36, 0.0] },
+    camera: { pos: [0.56, 0.96, 2.16], target: [-0.02, 0.34, 0.0] },
     animate(rig, props, t, phaseInfo) {
       props.mat.visible = true;
       props.mat.rotation.set(0, Math.PI / 2, 0);
-      const breath = Math.sin(phaseInfo.elapsed * 2.2);
+      const breath = Math.sin(phaseInfo.elapsed * 1.7);
 
-      // Oriented along X-axis facing +Z: propped on RIGHT forearm (at -X), feet stacked at +X
-      // Straight diagonal body line angled ~21° up from ankles to head!
-      const tilt = 0.36; // ~20.6° above horizontal
+      // Propped on RIGHT elbow directly beneath right shoulder; rigid straight 19° beam from ankles to skull
+      const tilt = 0.33;
       const ankleX = 0.82;
       const ankleY = 0.07;
-      const pelvisDist = 0.90;
+      const pelvisDist = 0.89;
 
       rig.pelvis.position.set(
         ankleX - pelvisDist * Math.cos(tilt),
-        ankleY + pelvisDist * Math.sin(tilt) + breath * 0.005,
+        ankleY + pelvisDist * Math.sin(tilt) + breath * 0.004,
         0
       );
-      // Local +Y (head) points toward -X and +Y => rz = +(PI/2 - tilt)
       rig.pelvis.rotation.set(0, 0, Math.PI / 2 - tilt);
-      rig.spineLower.rotation.set(0, 0, 0.01);
-      rig.spineUpper.rotation.set(0, 0, 0.01 + breath * 0.008);
-      rig.neck.rotation.set(0, 0, 0.02);
+      rig.spineLower.rotation.set(0, 0, 0.0);
+      rig.spineUpper.rotation.set(0, 0, breath * 0.007);
+      rig.neck.rotation.set(0, 0, 0.0); // Straight neutral neck (zero droop!)
 
-      // Stacked straight legs
+      // Supporting right scapula actively depressed/packed (zero sagging into shoulder socket!)
+      setScapula(rig, 0, -0.016, 0, 'right');
+
+      // Stacked straight legs, neutral ankles
       rig.leftHip.rotation.set(0, 0, 0.02);
       rig.rightHip.rotation.set(0, 0, -0.02);
       rig.leftKnee.rotation.set(0.02, 0, 0);
       rig.rightKnee.rotation.set(0.02, 0, 0);
-      rig.leftFoot.rotation.set(-0.10, 0, 0);
-      rig.rightFoot.rotation.set(-0.10, 0, 0);
+      rig.leftFoot.rotation.set(-0.08, 0, 0);
+      rig.rightFoot.rotation.set(-0.08, 0, 0);
 
-      // Supporting RIGHT forearm planted squarely under right shoulder on mat
-      _tR.set(-0.52, 0.05, 0.26); // Right hand forward on mat
-      _pR.set(-0.52, 0.05, -0.02); // Right elbow directly beneath shoulder on mat!
+      // Supporting RIGHT humerus strictly vertical (elbow directly beneath right shoulder on mat!)
+      _tR.set(-0.535, 0.038, 0.26);
+      _pR.set(-0.535, 0.046, 0.0);
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      alignHandFlatOnFloor(rig.rightHand, -1, 0, 1);
 
-      // Top LEFT arm resting cleanly on left hip
+      // Top LEFT hand resting cleanly on top hip (keeps red obliques 100% unobstructed)
       rig.leftShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(0.06, -0.25, 0.42);
+      rig.leftShoulder.rotation.set(0.04, -0.22, 0.42);
       rig.leftElbow.rotation.set(-1.18, 0, 0);
+
+      setHand(rig, 'right', 'flat');
+      setHand(rig, 'left', 'neutral');
     },
   },
 
   /* =========================================================================
-     21. HOLLOW BODY HOLD (Isometric! Supine banana curve, lumbar pressed down)
+     21. HOLLOW BODY HOLD (Isometric! Lower back pressed 100% flush into mat,
+         lifted shoulder blades, straight legs hovering ~22°, arms long overhead!)
      ========================================================================= */
   hollow_body: {
     order: 'iso',
-    camera: { pos: [2.05, 0.85, 1.25], target: [0.0, 0.24, 0.0] },
+    camera: { pos: [1.62, 1.08, 1.46], target: [0.0, 0.22, 0.0] },
     animate(rig, props, t, phaseInfo) {
       props.mat.visible = true;
-      const breath = Math.sin(phaseInfo.elapsed * 2.4);
+      props.mat.position.set(0, 0.008, 0.0);
+      const breath = Math.sin(phaseInfo.elapsed * 1.85);
 
-      // Lower back pressed firmly into mat (z = 0, y = 0.10), head at -Z, legs at +Z
-      rig.pelvis.position.set(0, 0.11, 0.02);
-      rig.pelvis.rotation.set(-Math.PI / 2 - 0.16, 0, 0); // Posterior pelvic tilt!
+      // IRON RULE: 100% lumbar flush contact with mat via strong posterior pelvic tilt!
+      rig.pelvis.position.set(0, 0.105, 0.02);
+      rig.pelvis.rotation.set(-Math.PI / 2 - 0.18, 0, 0);
 
-      // Smooth upward banana curve lifting shoulder blades cleanly off mat
-      rig.spineLower.rotation.set(0.18, 0, 0);
-      rig.spineUpper.rotation.set(0.28 + breath * 0.014, 0, 0);
-      rig.neck.rotation.set(0.24, 0, 0); // Chin tucked cleanly
+      // Upper thoracic curl lifts inferior scapulae cleanly off mat; chin softly tucked
+      rig.spineLower.rotation.set(0.20, 0, 0);
+      rig.spineUpper.rotation.set(0.30 + breath * 0.012, 0, 0);
+      rig.neck.rotation.set(0.22, 0, 0);
+      setScapula(rig, 0.008, 0.010, 0.018); // Gently protracted off mat
 
-      // Straight legs pressed together hovering ~20° above floor
-      rig.leftHip.rotation.set(-0.18 + breath * 0.01, 0, 0.02);
-      rig.rightHip.rotation.set(-0.18 + breath * 0.01, 0, -0.02);
-      rig.leftKnee.rotation.set(0.04, 0, 0);
-      rig.rightKnee.rotation.set(0.04, 0, 0);
-      rig.leftFoot.rotation.set(0.55, 0, 0); // Pointed toes
-      rig.rightFoot.rotation.set(0.55, 0, 0);
+      // Straight legs pressed tightly together hovering ~22° above floor with pointed toes
+      rig.leftHip.rotation.set(-0.22 + breath * 0.008, 0, 0.02);
+      rig.rightHip.rotation.set(-0.22 + breath * 0.008, 0, -0.02);
+      rig.leftKnee.rotation.set(0.03, 0, 0);
+      rig.rightKnee.rotation.set(0.03, 0, 0);
+      rig.leftFoot.rotation.set(0.62, 0, 0);
+      rig.rightFoot.rotation.set(0.62, 0, 0);
+      setToes(rig, 0.24, 0.24);
 
-      // Arms extended long overhead beside ears, hovering cleanly above floor
+      // Straight arms extended long overhead beside ears matching the shallow concave dish
       rig.leftShoulder.rotation.order = 'XZY';
       rig.rightShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(-2.96, 0, 0.10);
-      rig.rightShoulder.rotation.set(-2.96, 0, -0.10);
-      rig.leftElbow.rotation.set(-0.08, 0, 0);
-      rig.rightElbow.rotation.set(-0.08, 0, 0);
+      rig.leftShoulder.rotation.set(-2.92, 0, 0.09);
+      rig.rightShoulder.rotation.set(-2.92, 0, -0.09);
+      rig.leftElbow.rotation.set(-0.06, 0, 0);
+      rig.rightElbow.rotation.set(-0.06, 0, 0);
+      setHand(rig, 'both', 'open');
     },
   },
 
   /* =========================================================================
-     22. DEAD HANG (Isometric! Passive hang from high bar, gentle natural sway)
+     22. PASSIVE DEAD HANG (Isometric! Passive scapular elevation +0.036m for
+         spinal & shoulder decompression, calm belly breathing sway, locked bar!)
      ========================================================================= */
   dead_hang: {
     order: 'iso',
-    camera: { pos: [1.65, 1.60, 2.55], target: [0.0, 1.42, 0.0] },
+    camera: { pos: [1.50, 1.82, -2.38], target: [0.0, 1.44, 0.0] },
     animate(rig, props, t, phaseInfo) {
       props.pullupBar.visible = true;
-      const sway = Math.sin(phaseInfo.elapsed * 1.45) * 0.018;
-      const breath = Math.sin(phaseInfo.elapsed * 1.9);
+      const sway = Math.sin(phaseInfo.elapsed * 0.95) * 0.012;
+      const breath = Math.sin(phaseInfo.elapsed * 1.15); // Slow calming ~5.5s diaphragmatic breath
 
       const barY = RIG_DIMS.BAR_HIGH_Y;
-      // Passive decompression: shoulders relax UPWARD (+0.032m), pelvisY = 1.15m so hands lock cleanly onto bar!
-      rig.leftShoulder.position.y = rig.leftShoulder.userData.restPos.y + 0.032;
-      rig.rightShoulder.position.y = rig.rightShoulder.userData.restPos.y + 0.032;
 
-      rig.pelvis.position.set(0, 1.15, -0.04 + sway * 0.6);
+      // PASSIVE DECOMPRESSION: scapulae relax visibly UPWARD (+0.036m toward ears!)
+      setScapula(rig, 0, 0.036, 0);
+
+      // Subtle exhale axial decompression lengthen + calm pendulum stillness
+      rig.pelvis.position.set(0, 1.15 - breath * 0.005, -0.04 + sway * 0.5);
       rig.pelvis.rotation.set(sway, 0, 0);
-      rig.spineUpper.rotation.set(0.02 + breath * 0.012, 0, 0);
-      rig.neck.rotation.set(0.06, 0, 0);
+      rig.spineUpper.rotation.set(0.02 + breath * 0.014, 0, 0);
+      rig.neck.rotation.set(0.05, 0, 0);
 
-      // Relaxed straight legs hovering cleanly above floor
-      rig.leftHip.rotation.set(0.04 + sway * 0.6, 0, 0.03);
-      rig.rightHip.rotation.set(0.04 + sway * 0.6, 0, -0.03);
-      rig.leftKnee.rotation.set(0.08, 0, 0);
-      rig.rightKnee.rotation.set(0.08, 0, 0);
-      rig.leftFoot.rotation.set(0.45, 0, 0);
-      rig.rightFoot.rotation.set(0.45, 0, 0);
+      // Fully relaxed straight legs hovering cleanly above floor
+      rig.leftHip.rotation.set(0.03 + sway * 0.5, 0, 0.03);
+      rig.rightHip.rotation.set(0.03 + sway * 0.5, 0, -0.03);
+      rig.leftKnee.rotation.set(0.06, 0, 0);
+      rig.rightKnee.rotation.set(0.06, 0, 0);
+      rig.leftFoot.rotation.set(0.42, 0, 0);
+      rig.rightFoot.rotation.set(0.42, 0, 0);
 
-      // Shoulder-width overhand grip locked squarely to high bar
-      const gripX = 0.25;
-      _tL.set(gripX, barY - 0.03, 0);
-      _tR.set(-gripX, barY - 0.03, 0);
-      _pL.set(gripX + 0.14, 1.78, 0.30);
-      _pR.set(-gripX - 0.14, 1.78, 0.30);
+      // Shoulder-width overhand grip 100% locked onto bar with straight relaxed elbows
+      const gripX = 0.22;
+      _tL.set(gripX, barY - 0.048, 0);
+      _tR.set(-gripX, barY - 0.048, 0);
+      _pL.set(gripX + 0.10, 1.78, 0.26);
+      _pR.set(-gripX - 0.10, 1.78, 0.26);
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      setHand(rig, 'both', 'grip');
     },
   },
 
   /* =========================================================================
-     23. CONTROLLED V-UP / TUCK (Supine symmetrical torso & bent-leg V-lift)
+     23. CONTROLLED V-UP / SOFT-KNEE TUCK (Smooth symmetrical folding from
+         hollow hover to ~82° soft-knee V balance, zero jerky momentum!)
      ========================================================================= */
   v_up_controlled: {
     order: 'up-first',
-    camera: { pos: [2.15, 0.98, 1.35], target: [0.0, 0.36, 0.0] },
+    camera: { pos: [1.86, 1.12, 1.32], target: [0.0, 0.38, 0.0] },
     animate(rig, props, t, phaseInfo) {
-      const p = phaseInfo.progress; // 0 = extended hollow start, 1 = balanced V-tuck top
+      const p = phaseInfo.progress; // 0 = hollow hover start, 1 = balanced symmetrical soft-knee V
       props.mat.visible = true;
+      props.mat.position.set(0, 0.008, 0.0);
 
-      // Tailbone/glutes pivot cleanly on mat at (0, 0.12, 0)
-      rig.pelvis.position.set(0, lerp(0.11, 0.13, p), 0);
-      // At p=0: nearly flat supine (-1.45); at p=1: torso lifts ~55° into crisp V (-0.64)
-      rig.pelvis.rotation.set(lerp(-1.46, -0.62, p), 0, 0);
-      rig.spineLower.rotation.set(lerp(0.10, 0.16, p), 0, 0);
-      rig.spineUpper.rotation.set(lerp(0.16, 0.18, p), 0, 0);
-      rig.neck.rotation.set(lerp(0.20, 0.10, p), 0, 0);
+      // Smooth transition from lumbar flush contact (p=0) to gluteal/ischial balance point (p=1)
+      rig.pelvis.position.set(0, lerp(0.105, 0.122, p), 0);
+      // Symmetrical pocketknife fold: torso lifts cleanly to ~48° above floor with proud chest
+      rig.pelvis.rotation.set(lerp(-1.52, -0.74, p), 0, 0);
+      rig.spineLower.rotation.set(lerp(0.14, 0.14, p), 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.22, 0.14, p), 0, 0);
+      rig.neck.rotation.set(lerp(0.20, 0.08, p), 0, 0);
+      setScapula(rig, 0, lerp(0.010, -0.012, p), lerp(0.008, 0.016, p));
 
-      // Symmetrical controlled legs: slight hover at start -> lifted bent V at top
-      rig.leftHip.rotation.set(lerp(-0.26, -1.48, p), 0, 0.03);
-      rig.rightHip.rotation.set(lerp(-0.26, -1.48, p), 0, -0.03);
-      rig.leftKnee.rotation.set(lerp(0.14, 0.68, p), 0, 0); // Controlled slight bend
-      rig.rightKnee.rotation.set(lerp(0.14, 0.68, p), 0, 0);
-      rig.leftFoot.rotation.set(0.42, 0, 0);
-      rig.rightFoot.rotation.set(0.42, 0, 0);
+      // Symmetrical soft-knee legs (protects lumbar spine while forming crisp ~82° V at peak)
+      rig.leftHip.rotation.set(lerp(-0.34, -1.56, p), 0, 0.02);
+      rig.rightHip.rotation.set(lerp(-0.34, -1.56, p), 0, -0.02);
+      rig.leftKnee.rotation.set(lerp(0.28, 0.54, p), 0, 0);
+      rig.rightKnee.rotation.set(lerp(0.28, 0.54, p), 0, 0);
+      rig.leftFoot.rotation.set(0.50, 0, 0);
+      rig.rightFoot.rotation.set(0.50, 0, 0);
+      setToes(rig, 0.20, 0.20);
 
-      // Arms sweep smoothly from overhead reach to forward past shins/ankles
+      // Arms glide smoothly in sync with torso from overhead reach toward mid-shins
       rig.leftShoulder.rotation.order = 'XZY';
       rig.rightShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(lerp(-2.65, -1.12, p), 0, lerp(0.14, 0.08, p));
-      rig.rightShoulder.rotation.set(lerp(-2.65, -1.12, p), 0, lerp(-0.14, -0.08, p));
-      rig.leftElbow.rotation.set(-0.12, 0, 0);
-      rig.rightElbow.rotation.set(-0.12, 0, 0);
+      rig.leftShoulder.rotation.set(lerp(-2.76, -1.04, p), 0, lerp(0.12, 0.07, p));
+      rig.rightShoulder.rotation.set(lerp(-2.76, -1.04, p), 0, lerp(-0.12, -0.07, p));
+      rig.leftElbow.rotation.set(-0.10, 0, 0);
+      rig.rightElbow.rotation.set(-0.10, 0, 0);
+      setHand(rig, 'both', 'open');
     },
   },
 };
