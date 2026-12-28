@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0D1117" id="meta-theme-color" />
+  <title>אימון אישי 3D — Push · Pull · Legs · Full Body</title>
+
+  <!-- Clean Hebrew Geometric & Human Typography -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700;800;900&family=Rubik:wght@500;600;700;800&display=swap" rel="stylesheet" />
+
+  <!-- Three.js Zero-Build ES Module Import Map -->
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <link rel="stylesheet" href="./src/styles/theme.css" />
+  <link rel="stylesheet" href="./src/styles/app.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- ==================== PROGRAM OVERVIEW VIEW ==================== -->
+    <div id="view-overview" class="view view-overview is-active">
+      <header class="top-header">
+        <div class="header-row">
+          <div class="brand-group">
+            <span class="brand-dot" aria-hidden="true"></span>
+            <div>
+              <h1 class="brand-title">תכנית האימונים שלי</h1>
+              <div class="brand-sub" id="gudauri-countdown">הכנה לגודאורי</div>
+            </div>
+          </div>
+
+          <div class="header-actions">
+            <button id="btn-open-log-history" class="icon-btn" title="שיאים ולוגים" aria-label="שיאים ולוגים">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V10"/><path d="M18 20V4"/><path d="M6 20v-4"/></svg>
+            </button>
+            <button id="btn-theme-toggle" class="theme-toggle-btn" title="החלף מצב בהיר/כהה" aria-label="החלף מצב תצוגה">
+              <span class="theme-icon-sun" aria-hidden="true">☀️</span>
+              <span class="theme-icon-moon" aria-hidden="true">🌙</span>
+              <span class="theme-toggle-label" id="theme-toggle-label">מצב בהיר</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Split Day Segmented Tabs -->
+        <nav class="day-tabs" id="day-tabs" aria-label="בחירת יום אימון"></nav>
+      </header>
+
+      <main class="overview-content">
+        <!-- Compact Pre-workout Fuel & Hydration Pill + Day Mode -->
+        <section class="prep-strip">
+          <button id="btn-hydration-quick" class="prep-chip hydration-chip" type="button">
+            <span class="drop-icon" aria-hidden="true">💧</span>
+            <span id="prep-fuel-text">תמר / חצי בננה + מים · 30 דק׳ לפני</span>
+            <span class="sip-badge" id="overview-sip-count">0 שלוקים</span>
+          </button>
+
+          <div class="day-mode-bar" id="day-mode-bar" role="radiogroup" aria-label="מצב יום"></div>
+        </section>
+
+        <!-- Day Summary & Collapsible Warmup / Mobility -->
+        <section class="day-hero-card">
+          <div class="day-hero-top">
+            <div>
+              <div class="day-meta-row">
+                <span class="meta-pill" id="day-location-pill">בית</span>
+                <span class="meta-pill" id="day-duration-pill">30–35 דק׳</span>
+                <span class="meta-pill meta-pill-accent" id="day-count-pill">6 תרגילים</span>
+              </div>
+              <h2 class="day-title" id="day-title">Push — דחיפה וכתפיים</h2>
+            </div>
+            <button id="btn-toggle-warmup" class="warmup-toggle-btn" type="button" aria-expanded="false">
+              <span>חימום ומוביליטי</span>
+              <span class="chevron" aria-hidden="true">▾</span>
+            </button>
+          </div>
+          <p class="day-mode-notice is-hidden" id="day-mode-notice"></p>
+          <div class="warmup-drawer is-hidden" id="warmup-drawer">
+            <ul class="warmup-list" id="warmup-list"></ul>
+          </div>
+        </section>
+
+        <!-- Exercise Cards List -->
+        <section class="exercise-list" id="exercise-list" aria-label="רשימת תרגילים"></section>
+      </main>
+
+      <!-- Sticky Bottom Start Workout CTA -->
+      <div class="sticky-cta-bar">
+        <button id="btn-start-workout" class="primary-cta-btn" type="button">
+          <span class="cta-play-icon" aria-hidden="true">▶</span>
+          <span>התחל אימון</span>
+          <span class="cta-sub" id="cta-workout-sub">PUSH</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ==================== ACTIVE WORKOUT / 3D STAGE VIEW ==================== -->
+    <div id="view-active" class="view view-active" aria-hidden="true">
+      <header class="active-topbar">
+        <button id="btn-exit-active" class="icon-btn" type="button" aria-label="חזרה לתכנית">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+
+        <div class="active-progress-center">
+          <div class="active-progress-labels">
+            <span id="active-ex-counter">תרגיל 1 מתוך 6</span>
+            <span class="dot-sep">·</span>
+            <strong id="active-set-counter">סט 1 / 3</strong>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill" id="active-progress-fill" style="width: 16%"></div>
+          </div>
+        </div>
+
+        <div class="active-topbar-right">
+          <button id="btn-active-water" class="water-pill-btn" type="button" title="סמן שלוק מים">
+            <span class="drop-icon" aria-hidden="true">💧</span>
+            <span id="active-sip-count">0</span>
+          </button>
+          <button id="btn-active-sound" class="icon-btn icon-btn-sm" type="button" title="צלילי טיימר" aria-label="צלילי טיימר">
+            <span id="sound-icon">🔊</span>
+          </button>
+          <button id="btn-active-theme" class="icon-btn icon-btn-sm" type="button" title="בהיר/כהה" aria-label="החלף מצב תצוגה">
+            <span id="active-theme-icon">☀️</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="active-body">
+        <!-- HERO 3D ANATOMICAL VIEWPORT (~48-52% height) -->
+        <section class="stage-card">
+          <div id="three-stage-container" class="three-stage-container"></div>
+
+          <!-- Top-left floating tempo & live phase indicator -->
+          <div class="stage-overlay-top">
+            <span class="stage-pill stage-phase-pill" id="stage-phase-pill">ירידה איטית</span>
+            <span class="stage-pill stage-tempo-pill" id="stage-tempo-pill">3 שנ׳ ↓ · 1 שנ׳ עצירה</span>
+          </div>
+
+          <!-- Bottom floating 3D controls: 360°, 0.5x SlowMo, Video backup -->
+          <div class="stage-overlay-bottom">
+            <div class="stage-controls-group">
+              <button id="btn-reset-cam" class="stage-micro-btn" type="button" title="איפוס זווית 360°">
+                <span>360°</span>
+              </button>
+              <button id="btn-slow-mo" class="stage-micro-btn" type="button" aria-pressed="false" title="הילוך איטי">
+                <span>0.5×</span>
+              </button>
+            </div>
+            <a id="btn-video-backup" class="stage-micro-btn stage-video-link" href="#" target="_blank" rel="noopener noreferrer" title="פתח הדגמת וידאו אמיתית">
+              <span>▶ וידאו</span>
+            </a>
+          </div>
+        </section>
+
+        <!-- EXERCISE INFO, RED MUSCLE TAGS & MAX 3 SHORT CUES -->
+        <section class="active-info-panel">
+          <div class="active-title-row">
+            <div>
+              <h2 class="active-ex-title" id="active-ex-title">שכיבות סמיכה בשיפוע שלילי</h2>
+              <div class="active-ex-subtitle">
+                <span id="active-ex-en">Decline Push-ups</span>
+                <span class="dot-sep">·</span>
+                <span id="active-ex-target" class="target-highlight">יעד: 12–15 חזרות</span>
+                <span class="dot-sep">·</span>
+                <span id="active-ex-weight">משקל גוף</span>
+              </div>
+            </div>
+            <button id="btn-prev-ex" class="nav-mini-btn" type="button" title="תרגיל קודם" aria-label="תרגיל קודם">‹</button>
+            <button id="btn-next-ex" class="nav-mini-btn" type="button" title="תרגיל הבא" aria-label="תרגיל הבא">›</button>
+          </div>
+
+          <!-- Red Muscle Pills + Left-First Rule -->
+          <div class="muscle-tags-row" id="active-muscle-tags"></div>
+
+          <!-- Ultra-short 3 Form Cues (Zero wall of text) -->
+          <div class="cues-row" id="active-cues-row"></div>
+
+          <!-- Optional Extra Left Set Banner -->
+          <div class="left-extra-bar is-hidden" id="left-extra-bar">
+            <span>⚡ <strong>חוק שמאל קודם:</strong> מתחילים בשמאל + סט אקסטרה לצד שמאל בסיום</span>
+            <button id="btn-toggle-extra-left" class="text-mini-btn" type="button">שמאל=ימין (כבה)</button>
+          </div>
+
+          <!-- Inline Reps / Hold Quick Adjuster (only for recording actual set cleanly) -->
+          <div class="set-recorder-row" id="set-recorder-row">
+            <span class="recorder-label" id="recorder-label">בוצע בסט זה:</span>
+            <div class="stepper">
+              <button id="btn-rep-minus" class="stepper-btn" type="button" aria-label="הפחת">−</button>
+              <span id="active-rep-val" class="stepper-val">12</span>
+              <button id="btn-rep-plus" class="stepper-btn" type="button" aria-label="הוסף">+</button>
+            </div>
+            <button id="btn-toggle-safety" class="safety-info-btn" type="button" title="דגש בטיחות והתקדמות">ℹ דגש והתקדמות</button>
+          </div>
+          <div class="safety-drawer is-hidden" id="safety-drawer"></div>
+        </section>
+      </main>
+
+      <!-- BOTTOM ACTION DOCK: CIRCULAR REST/HOLD TIMER + BIG THUMB CTA -->
+      <footer class="active-action-dock">
+        <div class="timer-ring-box" id="timer-ring-box">
+          <svg class="timer-svg" viewBox="0 0 64 64" aria-hidden="true">
+            <circle class="timer-track-ring" cx="32" cy="32" r="27"></circle>
+            <circle class="timer-progress-ring" id="timer-progress-ring" cx="32" cy="32" r="27"></circle>
+          </svg>
+          <div class="timer-center-text">
+            <span class="timer-digits" id="timer-digits">01:30</span>
+            <span class="timer-sub" id="timer-sub">מנוחה</span>
+          </div>
+        </div>
+
+        <div class="dock-right-controls">
+          <div class="timer-quick-actions is-hidden" id="timer-quick-actions">
+            <button id="btn-timer-add15" class="timer-mini-btn" type="button">+15 שנ׳</button>
+            <button id="btn-timer-skip" class="timer-mini-btn" type="button">דלג מנוחה</button>
+          </div>
+          <button id="btn-complete-set" class="primary-cta-btn active-done-btn" type="button">
+            <span id="btn-complete-label">סיימתי סט 1</span>
+          </button>
+        </div>
+      </footer>
+    </div>
+
+    <!-- ==================== MODAL: WORKOUT SUMMARY & GEMINI LOG ==================== -->
+    <div id="modal-summary" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="summary-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="summary-title">כל הכבוד! האימון הושלם</h2>
+          <button class="icon-btn icon-btn-sm modal-close-btn" data-close-modal="modal-summary" type="button" aria-label="סגור">✕</button>
+        </div>
+        <p class="modal-subtitle" id="summary-meta">לוג מוכן להדבקה ישירה ל-Gemini (ניתן לערוך לפני העתקה):</p>
+        <textarea id="gemini-log-output" class="log-textarea" rows="8" dir="rtl"></textarea>
+        <div class="modal-actions">
+          <button id="btn-copy-log" class="primary-cta-btn" type="button">📋 העתק לוג ל-Gemini</button>
+          <button class="secondary-btn modal-close-btn" data-close-modal="modal-summary" type="button">חזרה לתכנית</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: PROGRESS & RECORDS ==================== -->
+    <div id="modal-history" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="history-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="history-title">9 העוגנים והיסטוריית אימונים</h2>
+          <button class="icon-btn icon-btn-sm modal-close-btn" data-close-modal="modal-history" type="button" aria-label="סגור">✕</button>
+        </div>
+        <div class="history-content" id="history-content"></div>
+        <div class="modal-actions">
+          <button class="secondary-btn modal-close-btn" data-close-modal="modal-history" type="button">סגור</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Subtle Toast Notification -->
+    <div id="toast" class="toast is-hidden" role="status" aria-live="polite"></div>
+  </div>
+
+  <script type="module" src="./src/app.js"></script>
+</body>
+</html>
