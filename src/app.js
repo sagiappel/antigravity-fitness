@@ -12,12 +12,13 @@ import { soundEngine } from './utils/audio.js';
 import {
   deleteWorkoutFromCloud,
   getCurrentCloudUser,
+  getSyncDiagnostics,
   initFirebaseSync,
   pushStateToCloud,
   pushWorkoutToCloud,
   signInWithGoogle,
   signOutCloud,
-} from './utils/firebaseSync.js?v=6';
+} from './utils/firebaseSync.js?v=7';
 import {
   buildFullExportReport,
   clearActiveSession,
@@ -33,7 +34,7 @@ import {
   saveState,
   setExerciseOverloadStage,
   setExerciseRestSec,
-} from './utils/storage.js?v=6';
+} from './utils/storage.js?v=7';
 
 const CIRCUMFERENCE = 2 * Math.PI * 27; // r=27 in compact dock SVG
 const BIG_CIRCUMFERENCE = 2 * Math.PI * 78; // r=78 in big timer overlay SVG
@@ -83,57 +84,52 @@ function setupCloudSync() {
       if (user) {
         const firstName = (user.displayName || '').split(' ')[0] || 'מסונכרן';
         label.textContent = `☁ ${firstName}`;
-        $('cloud-account-info').textContent = `מחובר כ-${user.email || user.displayName} — כל הנתונים מסונכרנים אוטומטית בענן (Firebase · Tel Aviv).`;
+        $('cloud-account-info').textContent = `מחובר כ-${user.email || user.displayName} — סנכרון אוטומטי חי ומיזוג דו-כיווני בין הטלפון למחשב (Firebase · Tel Aviv).`;
       } else {
         label.textContent = '☁ התחבר';
         btn.classList.remove('is-synced', 'is-syncing', 'is-error');
       }
     },
-    onSyncStatus: (status) => {
+    onSyncStatus: (status, errMsg) => {
       if (!btn) return;
       btn.classList.remove('is-synced', 'is-syncing', 'is-error');
-      if (status === 'synced') btn.classList.add('is-synced');
-      else if (status === 'syncing') btn.classList.add('is-syncing');
-      else if (status === 'error') btn.classList.add('is-error');
+      if (status === 'synced') {
+        btn.classList.add('is-synced');
+        const user = getCurrentCloudUser();
+        const { lastSyncedAt } = getSyncDiagnostics();
+        if (user && lastSyncedAt) {
+          const tStr = lastSyncedAt.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+          $('cloud-account-info').textContent = `מחובר כ-${user.email || user.displayName} · מסונכרן אוטומטית (עודכן ב-${tStr}). אימונים מהטלפון ומהמחשב מתמזגים יחד אוטומטית.`;
+        }
+      } else if (status === 'syncing') {
+        btn.classList.add('is-syncing');
+      } else if (status === 'error') {
+        btn.classList.add('is-error');
+        $('cloud-account-info').textContent = `⚠️ שגיאת סנכרון לענן: ${errMsg || 'בדוק חיבור אינטרנט'}`;
+      }
     },
-    onRemoteState: (remote) => {
-      // Merge authoritative remote state into local state cleanly
-      if (remote.theme) applyTheme(remote.theme, false);
-      if (typeof remote.soundEnabled === 'boolean') {
-        appState.persisted.soundEnabled = remote.soundEnabled;
-        soundEngine.setEnabled(remote.soundEnabled);
-        const sIcon = $('sound-icon');
-        if (sIcon) sIcon.textContent = remote.soundEnabled ? '🔊' : '🔇';
+    onSyncError: (errMsg) => {
+      showToast(`⚠️ שגיאת סנכרון: ${errMsg}`);
+    },
+    onMergedState: (merged) => {
+      const prevTheme = appState.persisted.theme;
+      appState.persisted = { ...appState.persisted, ...merged };
+      saveState(appState.persisted, false);
+      if (merged.theme && merged.theme !== prevTheme) {
+        applyTheme(merged.theme, false);
       }
-      if (remote.dayMode) appState.persisted.dayMode = remote.dayMode;
-      if (remote.customRestSec) appState.persisted.customRestSec = { ...remote.customRestSec };
-      if (remote.disabledExtraLeft) appState.persisted.disabledExtraLeft = { ...remote.disabledExtraLeft };
-      if (remote.sipsToday) appState.persisted.sipsToday = { ...remote.sipsToday };
-      if (remote.overloadProgress) {
-        appState.persisted.overloadProgress = {
-          ...appState.persisted.overloadProgress,
-          ...remote.overloadProgress,
-        };
-      }
-      if (remote.records) {
-        appState.persisted.records = {
-          ...appState.persisted.records,
-          ...remote.records,
-        };
-      }
-      if ('activeSession' in remote) {
-        appState.persisted.activeSession = remote.activeSession;
-      }
-      saveState(appState.persisted);
+      soundEngine.setEnabled(appState.persisted.soundEnabled);
+      const sIcon = $('sound-icon');
+      if (sIcon) sIcon.textContent = appState.persisted.soundEnabled ? '🔊' : '🔇';
       renderDayModes();
       updateHydrationDisplays();
       if ($('view-overview').classList.contains('is-active')) {
         renderOverview();
       }
     },
-    onRemoteWorkouts: (remoteHistory) => {
-      if (Array.isArray(remoteHistory)) {
-        appState.persisted.history = remoteHistory;
+    onMergedWorkouts: (mergedHistory) => {
+      if (Array.isArray(mergedHistory)) {
+        appState.persisted.history = mergedHistory;
         saveState(appState.persisted);
       }
     },

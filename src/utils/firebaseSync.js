@@ -1,5 +1,6 @@
-// Firebase Authentication (Google Sign-In) + Cloud Firestore Real-Time Sync
-// Uses official Modular Firebase Web SDK v11 via Google CDN ES Modules (zero build step).
+// Firebase Authentication (Google Sign-In) + Cloud Firestore Smart Two-Way Merge Sync
+// Automatically merges Phone + Computer data (additive union of workouts, max sips, highest overload stage,
+// newest records, merged custom rest timers) with zero manual action required.
 
 import { initializeApp } from 'https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js';
 import {
@@ -16,6 +17,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocs,
   getFirestore,
   limit,
   onSnapshot,
@@ -45,6 +47,169 @@ let unsubState = null;
 let unsubWorkouts = null;
 let statePushTimer = null;
 let isApplyingRemote = false;
+let lastSyncError = null;
+let lastSyncedAt = null;
+const recentlyDeletedIds = new Set();
+
+function stripUndefined(obj) {
+  if (obj === null || typeof obj !== 'object') return obj;
+  if (Array.isArray(obj)) return obj.map(stripUndefined).filter((v) => v !== undefined);
+  const out = {};
+  for (const [k, v] of Object.entries(obj)) {
+    if (v !== undefined) out[k] = stripUndefined(v);
+  }
+  return out;
+}
+
+function parseShortDateScore(ddmmyy) {
+  // Converts "28/12/26" -> 20261228 for reliable date comparison
+  if (!ddmmyy || typeof ddmmyy !== 'string') return 0;
+  const parts = ddmmyy.split('/');
+  if (parts.length !== 3) return 0;
+  const dd = parseInt(parts[0], 10) || 0;
+  const mm = parseInt(parts[1], 10) || 0;
+  const yy = parseInt(parts[2], 10) || 0;
+  return (2000 + yy) * 10000 + mm * 100 + dd;
+}
+
+function parseTodayDateScore(ymd) {
+  // Converts "2026-12-28" -> 20261228
+  if (!ymd || typeof ymd !== 'string') return 0;
+  const parts = ymd.split('-');
+  if (parts.length !== 3) return 0;
+  return (parseInt(parts[0], 10) || 0) * 10000 + (parseInt(parts[1], 10) || 0) * 100 + (parseInt(parts[2], 10) || 0);
+}
+
+function countSessionSets(sess) {
+  if (!sess || !sess.setLogs || typeof sess.setLogs !== 'object') return 0;
+  return Object.values(sess.setLogs).reduce(
+    (sum, arr) => sum + (Array.isArray(arr) ? arr.length : 0),
+    0
+  );
+}
+
+/**
+ * Smart conflict-free merge of local & remote fitness state (Phone <-> Computer).
+ * Never lets an empty/older device overwrite progress from the other device!
+ */
+export function mergeFitnessStates(local, remote) {
+  if (!remote || typeof remote !== 'object') return local;
+  const merged = structuredClone(local);
+
+  const remoteTs = Number(remote.updatedAt) || 0;
+  const localTs = Number(local.updatedAt) || 0;
+  const remoteIsNewer = remoteTs >= localTs;
+
+  // Preferences (theme, sound, dayMode): take newer device's choice
+  if (remoteIsNewer) {
+    if (remote.theme === 'dark' || remote.theme === 'light') merged.theme = remote.theme;
+    if (typeof remote.soundEnabled === 'boolean') merged.soundEnabled = remote.soundEnabled;
+    if (['normal', 'post_surf', 'tight_calves', 'gudauri_taper'].includes(remote.dayMode)) {
+      merged.dayMode = remote.dayMode;
+    }
+  }
+
+  // Hydration sipsToday: same day -> MAX (additive-safe); different day -> NEWER date
+  const lSips = local.sipsToday || { date: '', count: 0 };
+  const rSips = remote.sipsToday || { date: '', count: 0 };
+  const lScore = parseTodayDateScore(lSips.date);
+  const rScore = parseTodayDateScore(rSips.date);
+  if (lSips.date && lSips.date === rSips.date) {
+    merged.sipsToday = {
+      date: lSips.date,
+      count: Math.max(Number(lSips.count) || 0, Number(rSips.count) || 0),
+    };
+  } else if (rScore > lScore) {
+    merged.sipsToday = { date: rSips.date, count: Number(rSips.count) || 0 };
+  }
+
+  // Custom Rest Timers: union keys from both devices (remote wins on conflict only if newer)
+  merged.customRestSec = remoteIsNewer
+    ? { ...(local.customRestSec || {}), ...(remote.customRestSec || {}) }
+    : { ...(remote.customRestSec || {}), ...(local.customRestSec || {}) };
+
+  // Disabled Extra Left: union
+  merged.disabledExtraLeft = {
+    ...(local.disabledExtraLeft || {}),
+    ...(remote.disabledExtraLeft || {}),
+  };
+
+  // Progressive Overload Progress: NEVER downgrade a stage! Keep highest stageIndex (or newer date on tie)
+  const allOverloadKeys = new Set([
+    ...Object.keys(local.overloadProgress || {}),
+    ...Object.keys(remote.overloadProgress || {}),
+  ]);
+  merged.overloadProgress = {};
+  for (const exId of allOverloadKeys) {
+    const l = local.overloadProgress?.[exId];
+    const r = remote.overloadProgress?.[exId];
+    if (!l) {
+      merged.overloadProgress[exId] = structuredClone(r);
+    } else if (!r) {
+      merged.overloadProgress[exId] = structuredClone(l);
+    } else {
+      const lStage = Number(l.stageIndex) || 0;
+      const rStage = Number(r.stageIndex) || 0;
+      if (rStage > lStage) {
+        merged.overloadProgress[exId] = structuredClone(r);
+      } else if (lStage > rStage) {
+        merged.overloadProgress[exId] = structuredClone(l);
+      } else {
+        const lDateScore = parseShortDateScore(l.lastDate);
+        const rDateScore = parseShortDateScore(r.lastDate);
+        const pick = rDateScore > lDateScore || (rDateScore === lDateScore && remoteIsNewer) ? r : l;
+        merged.overloadProgress[exId] = structuredClone(pick);
+      }
+    }
+  }
+
+  // Personal Records: keep newest date per exercise across both devices
+  const allRecKeys = new Set([
+    ...Object.keys(local.records || {}),
+    ...Object.keys(remote.records || {}),
+  ]);
+  merged.records = {};
+  for (const exId of allRecKeys) {
+    const l = local.records?.[exId];
+    const r = remote.records?.[exId];
+    if (!l) {
+      merged.records[exId] = structuredClone(r);
+    } else if (!r) {
+      merged.records[exId] = structuredClone(l);
+    } else {
+      const lScoreD = parseShortDateScore(l.lastDate);
+      const rScoreD = parseShortDateScore(r.lastDate);
+      merged.records[exId] = structuredClone(
+        rScoreD > lScoreD || (rScoreD === lScoreD && remoteIsNewer) ? r : l
+      );
+    }
+  }
+
+  // Active in-progress session: if remote explicitly cleared/updated more recently, respect newer timestamp;
+  // otherwise keep whichever session has more completed sets!
+  if (remoteIsNewer) {
+    merged.activeSession = remote.activeSession ?? null;
+  } else if (remote.activeSession && !local.activeSession) {
+    merged.activeSession = structuredClone(remote.activeSession);
+  } else if (remote.activeSession && local.activeSession) {
+    const lSets = countSessionSets(local.activeSession);
+    const rSets = countSessionSets(remote.activeSession);
+    if (rSets > lSets) merged.activeSession = structuredClone(remote.activeSession);
+  }
+
+  merged.updatedAt = Math.max(localTs, remoteTs, Date.now());
+  return merged;
+}
+
+/**
+ * Ensure every workout entry has a deterministic non-empty ID & valid fields for Firestore rules.
+ */
+export function ensureWorkoutId(entry, fallbackIdx = 0) {
+  if (entry.id && typeof entry.id === 'string' && entry.id.trim()) return entry.id.trim().slice(0, 64);
+  const safeDate = String(entry.date || 'legacy').replace(/[^0-9a-zA-Z]/g, '');
+  const safeDay = String(entry.dayId || 'workout').replace(/[^0-9a-zA-Z]/g, '');
+  return `w_${safeDate}_${safeDay}_${fallbackIdx}`.slice(0, 64);
+}
 
 /**
  * Strip local state down to the exact schema validated by `firestore.rules` (`users/{uid}/fitness/state`).
@@ -57,7 +222,7 @@ function sanitizeStateForFirestore(state) {
 
   let cleanSession = null;
   if (state.activeSession && typeof state.activeSession === 'object') {
-    cleanSession = {
+    cleanSession = stripUndefined({
       dayId: ['push', 'pull', 'legs', 'fullbody'].includes(state.activeSession.dayId)
         ? state.activeSession.dayId
         : 'push',
@@ -74,10 +239,10 @@ function sanitizeStateForFirestore(state) {
           ? state.activeSession.setLogs
           : {},
       updatedAt: String(state.activeSession.updatedAt || new Date().toISOString()).slice(0, 40),
-    };
+    });
   }
 
-  return {
+  return stripUndefined({
     theme: state.theme === 'light' ? 'light' : 'dark',
     soundEnabled: Boolean(state.soundEnabled),
     dayMode: ['normal', 'post_surf', 'tight_calves', 'gudauri_taper'].includes(state.dayMode)
@@ -89,39 +254,61 @@ function sanitizeStateForFirestore(state) {
     overloadProgress: state.overloadProgress || {},
     records: state.records || {},
     activeSession: cleanSession,
-    updatedAt: Date.now(),
-  };
+    updatedAt: Math.max(0, Math.round(Number(state.updatedAt) || Date.now())),
+  });
 }
 
 /**
  * Strip a workout history item to the exact schema validated by `firestore.rules` (`users/{uid}/workouts/{id}`).
  */
-function sanitizeWorkoutForFirestore(entry) {
+function sanitizeWorkoutForFirestore(entry, fallbackIdx = 0) {
   const validDayId = ['push', 'pull', 'legs', 'fullbody'].includes(entry.dayId)
     ? entry.dayId
     : 'push';
   const validModeId = ['normal', 'post_surf', 'tight_calves', 'gudauri_taper'].includes(entry.modeId)
     ? entry.modeId
     : 'normal';
-  return {
-    id: String(entry.id || `w_${Date.now()}`).slice(0, 64),
+
+  const cleanExercises = Array.isArray(entry.exercises)
+    ? entry.exercises.slice(0, 30).map((ex) =>
+        stripUndefined({
+          id: String(ex?.id || 'ex').slice(0, 64),
+          nameHe: String(ex?.nameHe || ex?.nameEn || 'תרגיל').slice(0, 160),
+          nameEn: String(ex?.nameEn || ex?.nameHe || 'Exercise').slice(0, 160),
+          tier: Number(ex?.tier) || 2,
+          anchorNum: ex?.anchorNum ?? null,
+          weightNote: String(ex?.weightNote || '').slice(0, 160),
+          stageLabel: ex?.stageLabel ? String(ex.stageLabel).slice(0, 120) : null,
+          isIsometric: Boolean(ex?.isIsometric),
+          setsLogged: Array.isArray(ex?.setsLogged) ? ex.setsLogged.slice(0, 20) : [],
+          restSecUsed: Number(ex?.restSecUsed) || 60,
+        })
+      )
+    : [];
+
+  return stripUndefined({
+    id: ensureWorkoutId(entry, fallbackIdx),
     isoTimestamp: String(entry.isoTimestamp || new Date().toISOString()).slice(0, 40),
-    date: String(entry.date || '').slice(0, 32),
+    date: String(entry.date || '28/12/26').slice(0, 32),
     dayId: validDayId,
     dayLabel: String(entry.dayLabel || validDayId.toUpperCase()).slice(0, 40),
-    titleHe: String(entry.titleHe || validDayId).slice(0, 160),
+    titleHe: String(entry.titleHe || entry.dayLabel || validDayId).slice(0, 160),
     location: String(entry.location || 'בית').slice(0, 80),
     modeId: validModeId,
     isPartial: Boolean(entry.isPartial),
     sipsCount: Math.max(0, Math.min(500, Math.round(Number(entry.sipsCount) || 0))),
-    exercises: Array.isArray(entry.exercises) ? entry.exercises.slice(0, 30) : [],
+    exercises: cleanExercises,
     logText: String(entry.logText || '').slice(0, 8000),
-    createdAt: Date.now(),
-  };
+    createdAt: Math.max(0, Math.round(Number(entry.createdAt) || Date.now())),
+  });
 }
 
 export function getCurrentCloudUser() {
   return currentUser;
+}
+
+export function getSyncDiagnostics() {
+  return { lastSyncError, lastSyncedAt };
 }
 
 export async function signInWithGoogle() {
@@ -129,7 +316,6 @@ export async function signInWithGoogle() {
     const res = await signInWithPopup(auth, googleProvider);
     return res.user;
   } catch (err) {
-    // Fallback cleanly to redirect on mobile Safari / restricted popup browsers
     if (
       err?.code === 'auth/popup-blocked' ||
       err?.code === 'auth/operation-not-supported-in-this-environment'
@@ -157,60 +343,181 @@ function stopListeners() {
   }
 }
 
+let statusCallbackRef = null;
+let errorCallbackRef = null;
+
+function notifyStatus(status, err = null) {
+  if (err) {
+    lastSyncError = err?.code || err?.message || String(err);
+    errorCallbackRef?.(lastSyncError);
+  } else if (status === 'synced') {
+    lastSyncError = null;
+    lastSyncedAt = new Date();
+  }
+  statusCallbackRef?.(status, lastSyncError);
+}
+
 export function pushStateToCloud(localState, immediate = false) {
   if (!currentUser || isApplyingRemote) return;
   clearTimeout(statePushTimer);
   const run = async () => {
     if (!currentUser) return;
+    notifyStatus('syncing');
     try {
       const ref = doc(db, 'users', currentUser.uid, 'fitness', 'state');
+      localState.updatedAt = Date.now();
       await setDoc(ref, sanitizeStateForFirestore(localState), { merge: true });
+      notifyStatus('synced');
     } catch (err) {
-      console.warn('[FirebaseSync] state push failed:', err);
+      console.error('[FirebaseSync] state push failed:', err);
+      notifyStatus('error', err);
     }
   };
   if (immediate) {
     run();
   } else {
-    statePushTimer = setTimeout(run, 450);
+    statePushTimer = setTimeout(run, 350);
   }
 }
 
-export async function pushWorkoutToCloud(workoutEntry) {
-  if (!currentUser || !workoutEntry?.id) return;
+export async function pushWorkoutToCloud(workoutEntry, fallbackIdx = 0) {
+  if (!currentUser || !workoutEntry) return;
+  notifyStatus('syncing');
   try {
-    const clean = sanitizeWorkoutForFirestore(workoutEntry);
+    const clean = sanitizeWorkoutForFirestore(workoutEntry, fallbackIdx);
     const ref = doc(db, 'users', currentUser.uid, 'workouts', clean.id);
     await setDoc(ref, clean);
+    notifyStatus('synced');
   } catch (err) {
-    console.warn('[FirebaseSync] workout push failed:', err);
+    console.error('[FirebaseSync] workout push failed:', err);
+    notifyStatus('error', err);
   }
 }
 
 export async function deleteWorkoutFromCloud(entryId) {
-  if (!currentUser || !entryId) return;
+  if (!entryId) return;
+  recentlyDeletedIds.add(String(entryId));
+  if (!currentUser) return;
+  notifyStatus('syncing');
   try {
     const ref = doc(db, 'users', currentUser.uid, 'workouts', String(entryId));
     await deleteDoc(ref);
+    notifyStatus('synced');
   } catch (err) {
-    console.warn('[FirebaseSync] workout delete failed:', err);
+    console.error('[FirebaseSync] workout delete failed:', err);
+    notifyStatus('error', err);
   }
 }
 
 /**
- * Initialize auth observer & real-time Firestore sync.
+ * Union-merge local & remote workouts: uploads any local-only workouts to Firestore
+ * and merges all remote workouts into the combined newest-first list!
+ */
+async function mergeAndSyncWorkouts(localHistory = [], remoteWorkouts = []) {
+  const byId = new Map();
+
+  for (const rw of remoteWorkouts) {
+    if (!rw || !rw.id || recentlyDeletedIds.has(String(rw.id))) continue;
+    byId.set(String(rw.id), rw);
+  }
+
+  const missingInCloud = [];
+  localHistory.forEach((lw, idx) => {
+    if (!lw) return;
+    const id = ensureWorkoutId(lw, idx);
+    if (recentlyDeletedIds.has(id)) return;
+    if (!byId.has(id)) {
+      const clean = sanitizeWorkoutForFirestore({ ...lw, id }, idx);
+      byId.set(id, clean);
+      missingInCloud.push(clean);
+    }
+  });
+
+  // Upload any local-only workouts automatically (e.g. done offline on phone!)
+  for (const w of missingInCloud) {
+    await pushWorkoutToCloud(w);
+  }
+
+  return Array.from(byId.values())
+    .sort((a, b) => String(b.isoTimestamp || '').localeCompare(String(a.isoTimestamp || '')))
+    .slice(0, 60);
+}
+
+/**
+ * Initialize Auth observer, automatic two-way merge on sign-in / reconnect / focus,
+ * and real-time Firestore listeners.
  */
 export function initFirebaseSync({
   getLocalState,
   onAuthChange,
-  onRemoteState,
-  onRemoteWorkouts,
+  onMergedState,
+  onMergedWorkouts,
   onSyncStatus,
+  onSyncError,
 }) {
-  // Handle redirect result silently if mobile browser used signInWithRedirect
+  statusCallbackRef = onSyncStatus;
+  errorCallbackRef = onSyncError;
+
   getRedirectResult(auth).catch((err) => {
     console.warn('[FirebaseSync] redirect sign-in note:', err?.code || err);
   });
+
+  async function runTwoWayMergeSync(user) {
+    if (!user) return;
+    notifyStatus('syncing');
+    try {
+      const stateRef = doc(db, 'users', user.uid, 'fitness', 'state');
+      const workoutsQ = query(
+        collection(db, 'users', user.uid, 'workouts'),
+        orderBy('isoTimestamp', 'desc'),
+        limit(60)
+      );
+
+      const [stateSnap, workoutsSnap] = await Promise.all([getDoc(stateRef), getDocs(workoutsQ)]);
+      const local = getLocalState();
+
+      // 1. Smart merge state (Phone <-> Computer) and push unified state back to cloud!
+      const remoteData = stateSnap.exists() ? stateSnap.data() : null;
+      const mergedState = remoteData ? mergeFitnessStates(local, remoteData) : { ...local, updatedAt: Date.now() };
+
+      isApplyingRemote = true;
+      try {
+        onMergedState?.(mergedState);
+      } finally {
+        isApplyingRemote = false;
+      }
+      await setDoc(stateRef, sanitizeStateForFirestore(mergedState), { merge: true });
+
+      // 2. Union-merge workouts (upload any local-only workouts & pull any remote-only workouts!)
+      const remoteWorkouts = [];
+      workoutsSnap.forEach((d) => remoteWorkouts.push(d.data()));
+      const mergedHistory = await mergeAndSyncWorkouts(local.history || [], remoteWorkouts);
+
+      isApplyingRemote = true;
+      try {
+        onMergedWorkouts?.(mergedHistory);
+      } finally {
+        isApplyingRemote = false;
+      }
+
+      notifyStatus('synced');
+    } catch (err) {
+      console.error('[FirebaseSync] two-way merge failed:', err);
+      notifyStatus('error', err);
+    }
+  }
+
+  // Re-sync automatically when returning from background or regaining internet connection!
+  if (typeof window !== 'undefined') {
+    window.addEventListener('online', () => {
+      if (currentUser) runTwoWayMergeSync(currentUser);
+    });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && currentUser) {
+        runTwoWayMergeSync(currentUser);
+      }
+    });
+  }
 
   onAuthStateChanged(auth, async (user) => {
     currentUser = user;
@@ -218,53 +525,35 @@ export function initFirebaseSync({
     onAuthChange?.(user);
 
     if (!user) {
-      onSyncStatus?.('offline');
+      notifyStatus('offline');
       return;
     }
 
-    onSyncStatus?.('syncing');
+    // Immediate two-way additive merge on sign-in!
+    await runTwoWayMergeSync(user);
+
+    // Real-time live listeners for instant Phone <-> Computer updates!
     const stateRef = doc(db, 'users', user.uid, 'fitness', 'state');
-
-    // First-time bootstrap: if cloud has no state doc yet, seed it with existing local progress!
-    try {
-      const snap = await getDoc(stateRef);
-      if (!snap.exists()) {
-        const local = getLocalState();
-        await setDoc(stateRef, sanitizeStateForFirestore(local));
-        if (Array.isArray(local.history)) {
-          for (const w of local.history.slice(0, 20)) {
-            if (w && w.id) {
-              await pushWorkoutToCloud(w);
-            }
-          }
-        }
-      }
-    } catch (err) {
-      console.warn('[FirebaseSync] bootstrap check failed:', err);
-      onSyncStatus?.('error');
-    }
-
-    // Live listener for fitness/state
     unsubState = onSnapshot(
       stateRef,
       (docSnap) => {
         if (!docSnap.exists()) return;
-        const data = docSnap.data();
+        const remote = docSnap.data();
+        const merged = mergeFitnessStates(getLocalState(), remote);
         isApplyingRemote = true;
         try {
-          onRemoteState?.(data);
+          onMergedState?.(merged);
         } finally {
           isApplyingRemote = false;
         }
-        onSyncStatus?.('synced');
+        notifyStatus('synced');
       },
       (err) => {
-        console.warn('[FirebaseSync] state snapshot error:', err);
-        onSyncStatus?.('error');
+        console.error('[FirebaseSync] state snapshot error:', err);
+        notifyStatus('error', err);
       }
     );
 
-    // Live listener for workout history collection
     const workoutsQ = query(
       collection(db, 'users', user.uid, 'workouts'),
       orderBy('isoTimestamp', 'desc'),
@@ -272,19 +561,21 @@ export function initFirebaseSync({
     );
     unsubWorkouts = onSnapshot(
       workoutsQ,
-      (qSnap) => {
-        const items = [];
-        qSnap.forEach((d) => items.push(d.data()));
+      async (qSnap) => {
+        const remoteItems = [];
+        qSnap.forEach((d) => remoteItems.push(d.data()));
+        const mergedHistory = await mergeAndSyncWorkouts(getLocalState().history || [], remoteItems);
         isApplyingRemote = true;
         try {
-          onRemoteWorkouts?.(items);
+          onMergedWorkouts?.(mergedHistory);
         } finally {
           isApplyingRemote = false;
         }
-        onSyncStatus?.('synced');
+        notifyStatus('synced');
       },
       (err) => {
-        console.warn('[FirebaseSync] workouts snapshot error:', err);
+        console.error('[FirebaseSync] workouts snapshot error:', err);
+        notifyStatus('error', err);
       }
     );
   });

@@ -11,6 +11,7 @@ const DEFAULT_STATE = {
   customRestSec: {}, // { [exerciseId]: number } remembered per exercise!
   disabledExtraLeft: {}, // { [exerciseId]: true } once left == right
   activeSession: null, // persisted in-progress workout for auto-resume!
+  updatedAt: 0,
   sipsToday: { date: '', count: 0 },
   // Progressive Overload memory pre-seeded with verified Dec 2026 baselines
   overloadProgress: {
@@ -75,8 +76,9 @@ export function loadState() {
   }
 }
 
-export function saveState(state) {
+export function saveState(state, updateTimestamp = true) {
   try {
+    if (updateTimestamp) state.updatedAt = Date.now();
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // ignore quota errors
