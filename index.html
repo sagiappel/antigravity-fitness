@@ -58,6 +58,21 @@
       </header>
 
       <main class="overview-content">
+        <!-- Auto-Saved Active Workout Resume Banner -->
+        <section id="resume-session-banner" class="resume-banner is-hidden" aria-live="polite">
+          <div class="resume-banner-info">
+            <span class="resume-dot" aria-hidden="true"></span>
+            <div>
+              <strong id="resume-banner-title">אימון פעיל שמור</strong>
+              <div class="resume-banner-sub" id="resume-banner-sub">PUSH · נרשמו 2 סטים</div>
+            </div>
+          </div>
+          <div class="resume-banner-actions">
+            <button id="btn-resume-session" class="resume-cta-btn" type="button">▶ המשך</button>
+            <button id="btn-discard-saved-session" class="icon-btn icon-btn-sm danger-icon-btn" type="button" title="מחק אימון פעיל" aria-label="מחק אימון פעיל">🗑</button>
+          </div>
+        </section>
+
         <!-- Compact Pre-workout Fuel & Hydration Pill + Day Mode -->
         <section class="prep-strip">
           <button id="btn-hydration-quick" class="prep-chip hydration-chip" type="button">
@@ -134,6 +149,9 @@
           <button id="btn-active-theme" class="icon-btn icon-btn-sm" type="button" title="בהיר/כהה" aria-label="החלף מצב תצוגה">
             <span id="active-theme-icon">☀️</span>
           </button>
+          <button id="btn-discard-active-top" class="icon-btn icon-btn-sm danger-icon-btn" type="button" title="מחק אימון נוכחי (אל תספור)" aria-label="מחק אימון נוכחי">
+            <span>🗑</span>
+          </button>
         </div>
       </header>
 
@@ -141,6 +159,30 @@
         <!-- HERO 3D ANATOMICAL VIEWPORT (~48-52% height) -->
         <section class="stage-card">
           <div id="three-stage-container" class="three-stage-container"></div>
+
+          <!-- BIG PROMINENT TIMER OVERLAY (Visible when Rest / Prep / Hold timer is active) -->
+          <div id="big-timer-overlay" class="big-timer-overlay is-hidden" aria-live="polite">
+            <button id="btn-minimize-big-timer" class="big-timer-min-btn" type="button" title="מזער לצפייה במודל ה-3D">מזער ▾</button>
+
+            <div class="big-timer-status" id="big-timer-status">מנוחה · קח שלוק מים 💧</div>
+
+            <div class="big-timer-ring-wrap" id="big-timer-ring-wrap">
+              <svg class="big-timer-svg" viewBox="0 0 180 180" aria-hidden="true">
+                <circle class="big-timer-track" cx="90" cy="90" r="78"></circle>
+                <circle class="big-timer-progress" id="big-timer-progress" cx="90" cy="90" r="78"></circle>
+              </svg>
+              <div class="big-timer-center">
+                <span class="big-timer-digits" id="big-timer-digits">01:30</span>
+                <span class="big-timer-next" id="big-timer-next">סט 2 / 3</span>
+              </div>
+            </div>
+
+            <div class="big-timer-controls">
+              <button id="btn-big-add15" class="big-timer-btn" type="button">+15 שנ׳</button>
+              <button id="btn-big-water" class="big-timer-btn" type="button">💧 שלוק מים</button>
+              <button id="btn-big-skip" class="big-timer-btn big-timer-btn-primary" type="button">דלג והמשך</button>
+            </div>
+          </div>
 
           <!-- Top-left floating tempo & live phase indicator -->
           <div class="stage-overlay-top">
@@ -261,7 +303,48 @@
         <div class="modal-actions">
           <button id="btn-copy-log" class="primary-cta-btn" type="button">📋 העתק לוג ל-Gemini</button>
           <button id="btn-summary-export-full" class="secondary-btn" type="button">📤 ייצא דוח נתונים מלא (כל האימונים)</button>
-          <button class="secondary-btn modal-close-btn" data-close-modal="modal-summary" type="button">חזרה לתכנית</button>
+          <div class="export-row-2">
+            <button id="btn-summary-discard" class="secondary-btn danger-btn" type="button">🗑 מחק אימון (בדיקה)</button>
+            <button class="secondary-btn modal-close-btn" data-close-modal="modal-summary" type="button">חזרה לתכנית</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: PRE-WORKOUT WARMUP & MOBILITY ==================== -->
+    <div id="modal-warmup" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="warmup-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <div>
+            <h2 id="warmup-modal-title">חימום ומוביליטי לפני אימון</h2>
+            <div class="modal-subtitle" id="warmup-modal-sub">3–4 דק׳ שמגנות על הברכיים, הגב והכתפיים</div>
+          </div>
+          <button class="icon-btn icon-btn-sm modal-close-btn" data-close-modal="modal-warmup" type="button" aria-label="סגור">✕</button>
+        </div>
+
+        <div class="warmup-modal-fuel" id="warmup-modal-fuel">💧 תמר / חצי בננה + כוס מים</div>
+
+        <div class="warmup-checklist" id="warmup-modal-checklist"></div>
+
+        <div class="modal-actions">
+          <button id="btn-warmup-start-now" class="primary-cta-btn" type="button">▶ סיימתי חימום · התחל אימון</button>
+          <button id="btn-warmup-skip" class="secondary-btn" type="button">דלג ישר לתרגיל הראשון</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==================== MODAL: EXIT / PAUSE / DISCARD MID-WORKOUT ==================== -->
+    <div id="modal-exit-workout" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="exit-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="exit-modal-title">יוצא באמצע האימון?</h2>
+          <button class="icon-btn icon-btn-sm modal-close-btn" data-close-modal="modal-exit-workout" type="button" aria-label="סגור">✕</button>
+        </div>
+        <p class="modal-subtitle" id="exit-modal-sub">נרשמו כבר סטים באימון הזה — מה תרצה לעשות איתם?</p>
+        <div class="modal-actions">
+          <button id="btn-exit-pause" class="primary-cta-btn" type="button">⏸ השהה והמשך אח״כ (נשמר אוטומטית)</button>
+          <button id="btn-exit-finish-partial" class="secondary-btn" type="button">✅ סיים ושמור אימון חלקי (+ הפק לוג)</button>
+          <button id="btn-exit-discard" class="secondary-btn danger-btn" type="button">🗑 מחק אימון נוכחי (אל תספור)</button>
         </div>
       </div>
     </div>

@@ -11,6 +11,8 @@ import { AnatomicalViewer } from './three/AnatomicalScene.js';
 import { soundEngine } from './utils/audio.js';
 import {
   buildFullExportReport,
+  clearActiveSession,
+  deleteHistoryEntry,
   exportRawJsonBackup,
   formatShortDate,
   getExerciseRestSec,
@@ -18,12 +20,14 @@ import {
   incrementSip,
   loadState,
   recordWorkoutCompletion,
+  saveActiveSession,
   saveState,
   setExerciseOverloadStage,
   setExerciseRestSec,
 } from './utils/storage.js';
 
-const CIRCUMFERENCE = 2 * Math.PI * 27; // r=27 in timer SVG
+const CIRCUMFERENCE = 2 * Math.PI * 27; // r=27 in compact dock SVG
+const BIG_CIRCUMFERENCE = 2 * Math.PI * 78; // r=78 in big timer overlay SVG
 
 const appState = {
   persisted: loadState(),
@@ -33,12 +37,14 @@ const appState = {
   activeSetNum: 1,
   currentRepInput: 15,
   setLogs: {}, // { [exerciseId]: number[] }
+  lastCompletedMeta: null, // { entryId, rollbackSnapshot } for 1-tap discard of test workouts
   isSlowMo: false,
   viewer: null,
   timer: {
     mode: 'idle', // 'idle' | 'rest' | 'prep' | 'hold'
     totalSec: 90,
     remainingSec: 90,
+    minimized: false,
     intervalId: null,
   },
 };
@@ -142,7 +148,42 @@ function getSelectedDay() {
   return WORKOUT_DAYS.find((d) => d.id === appState.selectedDayId) || WORKOUT_DAYS[0];
 }
 
+function countLoggedSets(setLogs = {}) {
+  return Object.values(setLogs).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0);
+}
+
+function persistCurrentSession() {
+  const day = getSelectedDay();
+  const totalLogged = countLoggedSets(appState.setLogs);
+  if (totalLogged === 0) return;
+  saveActiveSession(appState.persisted, {
+    dayId: day.id,
+    dayLabel: day.shortLabel,
+    modeId: appState.persisted.dayMode,
+    activeExIndex: appState.activeExIndex,
+    activeSetNum: appState.activeSetNum,
+    setLogs: appState.setLogs,
+    updatedAt: new Date().toISOString(),
+  });
+}
+
+function renderResumeBanner() {
+  const banner = $('resume-session-banner');
+  const sess = appState.persisted.activeSession;
+  if (!banner) return;
+  if (!sess || countLoggedSets(sess.setLogs) === 0) {
+    banner.classList.add('is-hidden');
+    return;
+  }
+  const setsDone = countLoggedSets(sess.setLogs);
+  const dayObj = WORKOUT_DAYS.find((d) => d.id === sess.dayId);
+  $('resume-banner-title').textContent = `אימון ${dayObj?.shortLabel || sess.dayLabel} בהשהיה`;
+  $('resume-banner-sub').textContent = `נרשמו ${setsDone} סטים · תרגיל ${(sess.activeExIndex || 0) + 1}`;
+  banner.classList.remove('is-hidden');
+}
+
 function renderOverview() {
+  renderResumeBanner();
   const day = getSelectedDay();
   const modeId = appState.persisted.dayMode;
   const modeObj = DAY_MODES.find((m) => m.id === modeId) || DAY_MODES[0];
@@ -236,13 +277,35 @@ function renderOverview() {
   listEl.innerHTML = html;
 }
 
+/* ==================== PRE-WORKOUT WARMUP MODAL ==================== */
+function openWarmupModal() {
+  const day = getSelectedDay();
+  $('warmup-modal-title').textContent = `חימום ומוביליטי · ${day.shortLabel}`;
+  $('warmup-modal-fuel').textContent = `💧 ${ATHLETE_PROFILE.preWorkoutFuel}`;
+  $('warmup-modal-checklist').innerHTML = day.warmup
+    .map(
+      (item, i) => `
+        <button type="button" class="warmup-check-item" data-warmup-idx="${i}">
+          <span class="warmup-checkbox-box">✓</span>
+          <span>${item}</span>
+        </button>
+      `
+    )
+    .join('');
+  $('modal-warmup').classList.remove('is-hidden');
+}
+
 /* ==================== ACTIVE WORKOUT MODE ==================== */
-function openActiveWorkout(startIndex = 0) {
+function openActiveWorkout(startIndex = 0, resumeSession = null) {
   soundEngine.tap();
+  if (resumeSession && resumeSession.dayId) {
+    appState.selectedDayId = resumeSession.dayId;
+    renderDayTabs();
+  }
   const day = getSelectedDay();
   appState.activeExercises = getAdjustedDayExercises(
     day.id,
-    appState.persisted.dayMode,
+    resumeSession?.modeId || appState.persisted.dayMode,
     appState.persisted.overloadProgress
   );
   if (!appState.activeExercises.length) {
@@ -250,11 +313,22 @@ function openActiveWorkout(startIndex = 0) {
     return;
   }
 
-  appState.activeExIndex = Math.max(0, Math.min(startIndex, appState.activeExercises.length - 1));
-  appState.activeSetNum = 1;
-  appState.setLogs = {};
+  if (resumeSession) {
+    appState.activeExIndex = Math.max(
+      0,
+      Math.min(resumeSession.activeExIndex || 0, appState.activeExercises.length - 1)
+    );
+    appState.activeSetNum = resumeSession.activeSetNum || 1;
+    appState.setLogs = structuredClone(resumeSession.setLogs || {});
+  } else {
+    appState.activeExIndex = Math.max(0, Math.min(startIndex, appState.activeExercises.length - 1));
+    appState.activeSetNum = 1;
+    appState.setLogs = {};
+  }
+
   stopTimer();
   $('rest-picker-bar').classList.add('is-hidden');
+  $('modal-warmup').classList.add('is-hidden');
 
   $('view-overview').classList.remove('is-active');
   $('view-active').classList.add('is-active');
@@ -290,9 +364,32 @@ function refreshCurrentActiveExercises() {
   }
 }
 
-function exitActiveWorkout() {
+function requestExitActiveWorkout() {
+  const loggedCount = countLoggedSets(appState.setLogs);
+  if (loggedCount === 0) {
+    exitActiveWorkout(false);
+    return;
+  }
+  $('exit-modal-sub').textContent = `נרשמו כבר ${loggedCount} סטים באימון זה — מה תרצה לעשות איתם?`;
+  $('modal-exit-workout').classList.remove('is-hidden');
+}
+
+function discardCurrentActiveWorkout() {
   stopTimer();
+  appState.setLogs = {};
+  clearActiveSession(appState.persisted);
+  $('modal-exit-workout').classList.add('is-hidden');
+  exitActiveWorkout(false);
+  showToast('🗑 האימון הנוכחי נמחק ולא נספר');
+}
+
+function exitActiveWorkout(keepPaused = false) {
+  stopTimer();
+  if (keepPaused) {
+    persistCurrentSession();
+  }
   $('rest-picker-bar').classList.add('is-hidden');
+  $('modal-exit-workout').classList.add('is-hidden');
   $('view-active').classList.remove('is-active');
   $('view-active').setAttribute('aria-hidden', 'true');
   $('view-overview').classList.add('is-active');
@@ -512,13 +609,54 @@ function formatMMSS(sec) {
 }
 
 function setTimerVisual(remaining, total, subLabel, isHolding = false) {
-  $('timer-digits').textContent = formatMMSS(remaining);
+  const formatted = formatMMSS(remaining);
+  $('timer-digits').textContent = formatted;
   $('timer-sub').textContent = subLabel;
   const ring = $('timer-progress-ring');
   const box = $('timer-ring-box');
   const ratio = total > 0 ? Math.max(0, Math.min(1, remaining / total)) : 0;
   ring.style.strokeDashoffset = String(CIRCUMFERENCE * (1 - ratio));
   box.classList.toggle('is-holding', isHolding);
+
+  // Sync BIG prominent timer overlay whenever timer is active and not minimized!
+  const overlay = $('big-timer-overlay');
+  const isRunning = appState.timer.mode !== 'idle';
+  if (overlay) {
+    overlay.classList.toggle('is-hidden', !isRunning || appState.timer.minimized);
+    overlay.classList.toggle('is-holding', appState.timer.mode === 'hold');
+    overlay.classList.toggle('is-prep', appState.timer.mode === 'prep');
+
+    if (isRunning) {
+      $('big-timer-digits').textContent =
+        appState.timer.mode === 'prep' ? String(Math.max(1, Math.ceil(remaining))) : formatted;
+      $('big-timer-progress').style.strokeDashoffset = String(BIG_CIRCUMFERENCE * (1 - ratio));
+
+      const ex = getCurrentExercise();
+      const setTxt = ex
+        ? ex.circuitGroup
+          ? `סבב ${appState.activeSetNum} מתוך ${ex.sets}`
+          : `סט ${appState.activeSetNum} מתוך ${ex.sets}`
+        : '';
+      $('big-timer-next').textContent = setTxt;
+
+      if (appState.timer.mode === 'rest') {
+        $('big-timer-status').textContent = 'מנוחה · קח שלוק מים 💧';
+        $('btn-big-add15').classList.remove('is-hidden');
+        $('btn-big-water').classList.remove('is-hidden');
+        $('btn-big-skip').textContent = 'דלג והמשך';
+      } else if (appState.timer.mode === 'prep') {
+        $('big-timer-status').textContent = 'התמקם! מתחילים בעוד...';
+        $('btn-big-add15').classList.add('is-hidden');
+        $('btn-big-water').classList.add('is-hidden');
+        $('btn-big-skip').textContent = 'סיים ורשום';
+      } else if (appState.timer.mode === 'hold') {
+        $('big-timer-status').textContent = 'החזק! נשימות רציפות 🔥';
+        $('btn-big-add15').classList.add('is-hidden');
+        $('btn-big-water').classList.add('is-hidden');
+        $('btn-big-skip').textContent = 'סיים החזקה ורשום';
+      }
+    }
+  }
 }
 
 function resetTimerDisplayForExercise(ex) {
@@ -527,6 +665,7 @@ function resetTimerDisplayForExercise(ex) {
   $('btn-timer-skip').classList.add('is-hidden');
   $('btn-toggle-rest-picker').classList.remove('is-hidden');
   $('btn-toggle-rest-picker').textContent = `⏱ מנוחה: ${formatMMSS(restSec)} ✎`;
+  $('big-timer-overlay')?.classList.add('is-hidden');
 
   if (ex.isIsometric) {
     setTimerVisual(appState.currentRepInput || ex.holdSec || 45, appState.currentRepInput || ex.holdSec || 45, 'החזקה', true);
@@ -541,6 +680,8 @@ function stopTimer() {
     appState.timer.intervalId = null;
   }
   appState.timer.mode = 'idle';
+  appState.timer.minimized = false;
+  $('big-timer-overlay')?.classList.add('is-hidden');
   $('btn-timer-add15')?.classList.add('is-hidden');
   $('btn-timer-skip')?.classList.add('is-hidden');
   $('btn-active-water')?.classList.remove('is-reminding');
@@ -549,6 +690,7 @@ function stopTimer() {
 function startRestTimer(seconds) {
   stopTimer();
   appState.timer.mode = 'rest';
+  appState.timer.minimized = false;
   appState.timer.totalSec = seconds;
   appState.timer.remainingSec = seconds;
 
@@ -654,6 +796,7 @@ function finishCurrentSetAndAdvance() {
 
   if (!appState.setLogs[ex.id]) appState.setLogs[ex.id] = [];
   appState.setLogs[ex.id].push(appState.currentRepInput);
+  persistCurrentSession(); // Auto-save every set immediately!
 
   const restToUse = getExerciseRestSec(appState.persisted, ex);
 
@@ -669,6 +812,7 @@ function finishCurrentSetAndAdvance() {
     if (!isLastInCircuit) {
       // Advance immediately to the NEXT exercise in the circuit (same round!)
       appState.activeExIndex = circuitIndices[posInCircuit + 1];
+      persistCurrentSession();
       renderActiveExercise();
       startRestTimer(restToUse); // Short ~15s transition rest (or user's custom rest)
       showToast(`🔥 ברצף לתרגיל הבא בסבב ${appState.activeSetNum}/${ex.sets}!`);
@@ -679,6 +823,7 @@ function finishCurrentSetAndAdvance() {
     if (appState.activeSetNum < ex.sets) {
       appState.activeSetNum += 1;
       appState.activeExIndex = circuitIndices[0]; // Loop back to 1st core exercise!
+      persistCurrentSession();
       renderActiveExercise();
       startRestTimer(restToUse); // ~45s rest between full rounds!
       showToast(`✅ סיימת סבב ${appState.activeSetNum - 1}! מנוחה קצרה ומתחילים סבב ${appState.activeSetNum}/${ex.sets}`);
@@ -690,18 +835,20 @@ function finishCurrentSetAndAdvance() {
     if (afterCircuitIdx < appState.activeExercises.length) {
       appState.activeExIndex = afterCircuitIdx;
       appState.activeSetNum = 1;
+      persistCurrentSession();
       renderActiveExercise();
       startRestTimer(getExerciseRestSec(appState.persisted, getCurrentExercise()));
       showToast(`💪 כל 3 סבבי הבטן הושלמו! עוברים ל-${getCurrentExercise().nameHe}`);
       return;
     }
 
-    completeEntireWorkout();
+    completeEntireWorkout(false);
     return;
   }
 
   if (appState.activeSetNum < ex.sets) {
     appState.activeSetNum += 1;
+    persistCurrentSession();
     $('active-set-counter').textContent = `סט ${appState.activeSetNum} / ${ex.sets}`;
     const totalEx = appState.activeExercises.length;
     const pct = ((appState.activeExIndex + (appState.activeSetNum - 1) / ex.sets) / totalEx) * 100;
@@ -714,23 +861,33 @@ function finishCurrentSetAndAdvance() {
   if (appState.activeExIndex < appState.activeExercises.length - 1) {
     appState.activeExIndex += 1;
     appState.activeSetNum = 1;
+    persistCurrentSession();
     renderActiveExercise();
     startRestTimer(getExerciseRestSec(appState.persisted, getCurrentExercise()));
     showToast(`מעולה! עברת ל-${getCurrentExercise().nameHe}`);
   } else {
-    completeEntireWorkout();
+    completeEntireWorkout(false);
   }
 }
 
-function completeEntireWorkout() {
+function completeEntireWorkout(isPartial = false) {
   stopTimer();
+  $('modal-exit-workout').classList.add('is-hidden');
   const day = getSelectedDay();
-  const { logText, leveledUpSuggestions } = recordWorkoutCompletion(appState.persisted, {
-    day,
-    exercises: appState.activeExercises,
-    setLogs: appState.setLogs,
-    modeId: appState.persisted.dayMode,
-  });
+  const { entryId, logText, leveledUpSuggestions, rollbackSnapshot } = recordWorkoutCompletion(
+    appState.persisted,
+    {
+      day,
+      exercises: appState.activeExercises,
+      setLogs: appState.setLogs,
+      modeId: appState.persisted.dayMode,
+      isPartial,
+    }
+  );
+  appState.lastCompletedMeta = { entryId, rollbackSnapshot };
+  $('summary-title').textContent = isPartial
+    ? 'אימון חלקי נשמר!'
+    : 'כל הכבוד! האימון הושלם';
 
   const levelBox = $('summary-levelup-box');
   if (leveledUpSuggestions.length > 0) {
@@ -797,10 +954,13 @@ function openHistoryModal() {
       html += `
         <div class="record-row">
           <div>
-            <strong>${item.dayLabel} (${item.location})</strong>
+            <strong>${item.dayLabel} (${item.location})${item.isPartial ? ' · חלקי' : ''}</strong>
             <div style="font-size:0.74rem;color:var(--text-secondary)">${item.date} · מצב: ${item.modeId || 'normal'}</div>
           </div>
-          <button type="button" class="text-mini-btn copy-hist-btn" data-log="${encodeURIComponent(item.logText)}">העתק לוג</button>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="text-mini-btn copy-hist-btn" data-log="${encodeURIComponent(item.logText)}">העתק לוג</button>
+            <button type="button" class="text-mini-btn danger-btn delete-hist-btn" data-entry-id="${item.id}" title="מחק אימון">🗑</button>
+          </div>
         </div>
       `;
     }
@@ -887,8 +1047,79 @@ function bindEvents() {
     openActiveWorkout(Number(card.dataset.exIndex));
   });
 
-  $('btn-start-workout').addEventListener('click', () => openActiveWorkout(0));
-  $('btn-exit-active').addEventListener('click', exitActiveWorkout);
+  // Start Workout opens Warmup & Mobility modal first (unless resuming saved session!)
+  $('btn-start-workout').addEventListener('click', () => {
+    soundEngine.tap();
+    openWarmupModal();
+  });
+
+  $('warmup-modal-checklist').addEventListener('click', (e) => {
+    const item = e.target.closest('.warmup-check-item');
+    if (!item) return;
+    soundEngine.tap();
+    item.classList.toggle('is-checked');
+  });
+
+  $('btn-warmup-start-now').addEventListener('click', () => openActiveWorkout(0));
+  $('btn-warmup-skip').addEventListener('click', () => openActiveWorkout(0));
+
+  // Resume & Discard saved session on Overview
+  $('btn-resume-session').addEventListener('click', () => {
+    const sess = appState.persisted.activeSession;
+    if (sess) openActiveWorkout(sess.activeExIndex || 0, sess);
+  });
+
+  $('btn-discard-saved-session').addEventListener('click', () => {
+    soundEngine.tap();
+    clearActiveSession(appState.persisted);
+    renderResumeBanner();
+    showToast('🗑 האימון הפעיל נמחק ולא נספר');
+  });
+
+  // Active Mode Exit / Pause / Partial / Discard
+  $('btn-exit-active').addEventListener('click', requestExitActiveWorkout);
+  $('btn-discard-active-top').addEventListener('click', discardCurrentActiveWorkout);
+  $('btn-exit-pause').addEventListener('click', () => {
+    soundEngine.tap();
+    exitActiveWorkout(true);
+    showToast('⏸ האימון הושהה ונשמר — אפשר להמשיך בכל רגע');
+  });
+  $('btn-exit-finish-partial').addEventListener('click', () => completeEntireWorkout(true));
+  $('btn-exit-discard').addEventListener('click', discardCurrentActiveWorkout);
+
+  // Rollback & Discard test workout from Summary Modal
+  $('btn-summary-discard').addEventListener('click', () => {
+    if (appState.lastCompletedMeta) {
+      deleteHistoryEntry(appState.persisted, appState.lastCompletedMeta.entryId);
+      if (appState.lastCompletedMeta.rollbackSnapshot) {
+        appState.persisted.records = appState.lastCompletedMeta.rollbackSnapshot.records;
+        appState.persisted.overloadProgress =
+          appState.lastCompletedMeta.rollbackSnapshot.overloadProgress;
+        saveState(appState.persisted);
+      }
+      appState.lastCompletedMeta = null;
+    }
+    $('modal-summary').classList.add('is-hidden');
+    exitActiveWorkout(false);
+    showToast('🗑 האימון נמחק לחלוטין (לא נספר בשיאים/דוח)');
+  });
+
+  // Big Timer Overlay Controls
+  $('btn-minimize-big-timer').addEventListener('click', () => {
+    soundEngine.tap();
+    appState.timer.minimized = true;
+    $('big-timer-overlay').classList.add('is-hidden');
+  });
+  $('btn-big-water').addEventListener('click', handleSip);
+  $('btn-big-add15').addEventListener('click', () => {
+    if (appState.timer.mode === 'rest') {
+      soundEngine.tap();
+      appState.timer.remainingSec += 15;
+      appState.timer.totalSec = Math.max(appState.timer.totalSec, appState.timer.remainingSec);
+      setTimerVisual(appState.timer.remainingSec, appState.timer.totalSec, 'מנוחה', false);
+    }
+  });
+  $('btn-big-skip').addEventListener('click', handlePrimaryCtaClick);
 
   $('btn-prev-ex').addEventListener('click', () => {
     if (appState.activeExIndex > 0) {
@@ -969,7 +1200,16 @@ function bindEvents() {
   };
 
   $('btn-toggle-rest-picker').addEventListener('click', toggleRestPicker);
-  $('timer-ring-box').addEventListener('click', toggleRestPicker);
+  $('timer-ring-box').addEventListener('click', () => {
+    // If timer is actively running & minimized -> expand BIG timer overlay! Otherwise open rest picker!
+    if (appState.timer.mode !== 'idle' && appState.timer.minimized) {
+      soundEngine.tap();
+      appState.timer.minimized = false;
+      $('big-timer-overlay').classList.remove('is-hidden');
+      return;
+    }
+    toggleRestPicker();
+  });
 
   $('rest-presets-row').addEventListener('click', (e) => {
     const btn = e.target.closest('[data-rest-sec]');
@@ -1143,6 +1383,15 @@ function bindEvents() {
       sumAdv.textContent = '✓ עודכן!';
       renderOverview();
       showToast('⬆️ שלב ה-Progressive Overload עודכן לאימון הבא!');
+      return;
+    }
+
+    const deleteHist = e.target.closest('.delete-hist-btn');
+    if (deleteHist) {
+      const id = deleteHist.dataset.entryId;
+      deleteHistoryEntry(appState.persisted, id);
+      openHistoryModal();
+      showToast('🗑 האימון נמחק מההיסטוריה');
       return;
     }
 

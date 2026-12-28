@@ -10,6 +10,7 @@ const DEFAULT_STATE = {
   dayMode: 'normal',
   customRestSec: {}, // { [exerciseId]: number } remembered per exercise!
   disabledExtraLeft: {}, // { [exerciseId]: true } once left == right
+  activeSession: null, // persisted in-progress workout for auto-resume!
   sipsToday: { date: '', count: 0 },
   // Progressive Overload memory pre-seeded with verified Dec 2026 baselines
   overloadProgress: {
@@ -120,19 +121,42 @@ export function incrementSip(state) {
   return state.sipsToday.count;
 }
 
-export function recordWorkoutCompletion(state, { day, exercises, setLogs, modeId }) {
+export function saveActiveSession(state, session) {
+  state.activeSession = session;
+  saveState(state);
+}
+
+export function clearActiveSession(state) {
+  state.activeSession = null;
+  saveState(state);
+}
+
+export function deleteHistoryEntry(state, entryId) {
+  state.history = (state.history || []).filter((h) => h.id !== entryId);
+  saveState(state);
+}
+
+export function recordWorkoutCompletion(state, { day, exercises, setLogs, modeId, isPartial = false }) {
   const dateStr = formatShortDate();
   const isoTimestamp = new Date().toISOString();
   const leveledUpSuggestions = [];
   const detailedExercises = [];
 
+  // Snapshot before recording so user can 1-tap discard a test workout cleanly!
+  const rollbackSnapshot = {
+    records: structuredClone(state.records || {}),
+    overloadProgress: structuredClone(state.overloadProgress || {}),
+  };
+
   for (const ex of exercises) {
     const logged = setLogs[ex.id];
+    const hasLogged = Array.isArray(logged) && logged.length > 0;
+    if (isPartial && !hasLogged) continue;
+
     const suffix = ex.isIsometric ? 's' : '';
-    const values =
-      logged && logged.length > 0
-        ? logged
-        : Array.from({ length: ex.sets }, () => Number(ex.targetLogValue) || ex.holdSec || 12);
+    const values = hasLogged
+      ? logged
+      : Array.from({ length: ex.sets }, () => Number(ex.targetLogValue) || ex.holdSec || 12);
 
     detailedExercises.push({
       id: ex.id,
@@ -147,7 +171,6 @@ export function recordWorkoutCompletion(state, { day, exercises, setLogs, modeId
       restSecUsed: getExerciseRestSec(state, ex),
     });
 
-    // Save record
     if (ex.tier === 1 || ex.overloadStages) {
       state.records[ex.id] = {
         best: values.map((v) => `${v}${suffix}`).join(', '),
@@ -155,7 +178,6 @@ export function recordWorkoutCompletion(state, { day, exercises, setLogs, modeId
       };
     }
 
-    // Update Progressive Overload memory & check if athlete hit top of range across all sets!
     if (ex.overloadStages && ex.overloadStages.length > 0) {
       const currentIdx = ex.activeStageIndex ?? 0;
       const activeStage = ex.overloadStages[currentIdx];
@@ -186,9 +208,21 @@ export function recordWorkoutCompletion(state, { day, exercises, setLogs, modeId
     }
   }
 
-  const logText = buildGeminiLog({ day, exercises, setLogs, modeId, dateStr, leveledUpSuggestions });
+  const logText = buildGeminiLog({
+    day,
+    exercises: isPartial
+      ? exercises.filter((e) => Array.isArray(setLogs[e.id]) && setLogs[e.id].length > 0)
+      : exercises,
+    setLogs,
+    modeId,
+    dateStr,
+    leveledUpSuggestions,
+    isPartial,
+  });
+
+  const entryId = `w_${Date.now()}`;
   state.history.unshift({
-    id: `w_${Date.now()}`,
+    id: entryId,
     isoTimestamp,
     date: dateStr,
     dayId: day.id,
@@ -196,13 +230,15 @@ export function recordWorkoutCompletion(state, { day, exercises, setLogs, modeId
     titleHe: day.titleHe,
     location: day.location,
     modeId,
+    isPartial,
     sipsCount: state.sipsToday?.count || 0,
     exercises: detailedExercises,
     logText,
   });
   state.history = state.history.slice(0, 60);
+  state.activeSession = null;
   saveState(state);
-  return { logText, leveledUpSuggestions };
+  return { entryId, logText, leveledUpSuggestions, rollbackSnapshot };
 }
 
 export function buildGeminiLog({
@@ -212,9 +248,11 @@ export function buildGeminiLog({
   modeId,
   dateStr = formatShortDate(),
   leveledUpSuggestions = [],
+  isPartial = false,
 }) {
   const modeSuffix = modeId && modeId !== 'normal' ? ` | מצב: ${modeId}` : '';
-  const lines = [`=== ${day.shortLabel} (${day.location}) | ${dateStr}${modeSuffix} ===`];
+  const partialSuffix = isPartial ? ' | אימון חלקי' : '';
+  const lines = [`=== ${day.shortLabel} (${day.location}) | ${dateStr}${modeSuffix}${partialSuffix} ===`];
 
   const tier1 = exercises.filter((e) => e.tier === 1);
   const tier2And3 = exercises.filter((e) => e.tier !== 1);
