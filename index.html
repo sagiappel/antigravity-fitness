@@ -39,6 +39,9 @@
           </div>
 
           <div class="header-actions">
+            <button id="btn-toggle-weekly" class="cloud-pill-btn weekly-toggle-btn" title="תצוגת כל הימים אחד ליד השני" aria-pressed="false" aria-label="מבט שבועי">
+              <span>📅 מבט שבועי</span>
+            </button>
             <button id="btn-cloud-auth" class="cloud-pill-btn" title="סנכרון ענן (Firebase + Google)" aria-label="סנכרון ענן">
               <span class="cloud-dot" id="cloud-dot" aria-hidden="true"></span>
               <span id="cloud-btn-label">☁ התחבר</span>
@@ -118,8 +121,20 @@
           </div>
         </section>
 
-        <!-- Exercise Cards List -->
+        <!-- Exercise Cards List (Single Day View) -->
         <section class="exercise-list" id="exercise-list" aria-label="רשימת תרגילים"></section>
+
+        <!-- ALL-DAYS COLOR-CODED SIDE-BY-SIDE WEEKLY BOARD -->
+        <section id="weekly-board-section" class="weekly-board-section is-hidden" aria-label="טבלת תכנית שבועית מלאה">
+          <div class="weekly-legend" aria-label="מקרא צבעים">
+            <span class="legend-pill legend-warmup">● חימום ומוביליטי</span>
+            <span class="legend-pill legend-power">● ⚡ Power &amp; אלסטיות</span>
+            <span class="legend-pill legend-anchor">● שכבה 1 · עוגנים</span>
+            <span class="legend-pill legend-support">● שכבה 2 · תמיכה</span>
+            <span class="legend-pill legend-core">● בטן 3×3 + שחרור</span>
+          </div>
+          <div class="weekly-grid" id="weekly-grid"></div>
+        </section>
       </main>
 
       <!-- Sticky Bottom Start Workout CTA -->
@@ -418,6 +433,6 @@
     <div id="toast" class="toast is-hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./src/app.js?v=8"></script>
+  <script type="module" src="./src/app.js?v=9"></script>
 </body>
 </html>

@@ -46,6 +46,7 @@ const appState = {
   persisted: loadState(),
   selectedDayId: 'push',
   selectedLocations: { push: 'home', pull: 'park', legs: 'home', fullbody: 'park' },
+  viewMode: 'day', // 'day' | 'weekly'
   activeExercises: [],
   activeExIndex: 0,
   activeSetNum: 1,
@@ -292,8 +293,123 @@ function renderResumeBanner() {
   banner.classList.remove('is-hidden');
 }
 
+function renderWeeklyBoard() {
+  const grid = $('weekly-grid');
+  if (!grid) return;
+  const modeId = appState.persisted.dayMode;
+
+  grid.innerHTML = WORKOUT_DAYS.map((day) => {
+    const loc = appState.selectedLocations[day.id] || day.defaultLocation || 'home';
+    const warmupItems = getDayWarmup(day.id, loc);
+    const exercises = getAdjustedDayExercises(
+      day.id,
+      modeId,
+      appState.persisted.overloadProgress,
+      loc
+    );
+
+    const renderGroup = (tier, cssClass, titleText) => {
+      const items = exercises.filter((e) => e.tier === tier);
+      if (!items.length) return '';
+      const rows = items
+        .map((ex) => {
+          const exIdx = exercises.indexOf(ex);
+          const tagParts = [];
+          if (ex.anchorNum) tagParts.push(`עוגן #${ex.anchorLabel || ex.anchorNum}`);
+          if (ex.unilateral) tagParts.push('שמאל קודם');
+          if (ex.circuitGroup) tagParts.push(`סבב ${ex.circuitPos}/3`);
+          const primaryStr = ex.primaryMuscles
+            .slice(0, 2)
+            .map((m) => MUSCLE_LABELS[m] || m)
+            .join(' · ');
+
+          return `
+            <button type="button" class="wb-item-btn" data-wb-day="${day.id}" data-wb-ex-idx="${exIdx}">
+              <div style="min-width:0;">
+                <div class="wb-item-name">${ex.nameHe}</div>
+                <div class="wb-item-meta">${tagParts.length ? `${tagParts.join(' · ')} | ` : ''}${primaryStr}</div>
+              </div>
+              <span class="wb-item-sets">${ex.sets}×${ex.reps.replace(' שנ׳', 's').replace('/צד', '').replace(' החלפות', '').replace(' קפיצות', '')}</span>
+            </button>
+          `;
+        })
+        .join('');
+
+      return `
+        <div class="wb-group ${cssClass}">
+          <div class="wb-group-title">
+            <span>${titleText}</span>
+            <span>${items.length}</span>
+          </div>
+          ${rows}
+        </div>
+      `;
+    };
+
+    const warmupHtml = `
+      <div class="wb-group wb-warmup">
+        <div class="wb-group-title">
+          <span>חימום ומוביליטי</span>
+          <span>3–4 דק׳</span>
+        </div>
+        <ul class="wb-warmup-list">
+          ${warmupItems.map((w) => `<li>• ${w}</li>`).join('')}
+        </ul>
+      </div>
+    `;
+
+    return `
+      <article class="weekly-col">
+        <header class="weekly-col-header">
+          <div>
+            <h3 class="weekly-col-title">${day.shortLabel}</h3>
+            <div class="weekly-col-sub">${day.durationEst} · ${exercises.length} תרגילים</div>
+          </div>
+          <div class="weekly-loc-mini" role="radiogroup" aria-label="מיקום ל-${day.shortLabel}">
+            <button type="button" class="weekly-loc-btn ${loc === 'home' ? 'is-active' : ''}" data-wb-loc-day="${day.id}" data-wb-loc="home">🏠 בית</button>
+            <button type="button" class="weekly-loc-btn ${loc === 'park' ? 'is-active' : ''}" data-wb-loc-day="${day.id}" data-wb-loc="park">🌳 גינה</button>
+          </div>
+        </header>
+
+        ${warmupHtml}
+        ${renderGroup(0, 'wb-power', '⚡ Power & אלסטיות')}
+        ${renderGroup(1, 'wb-anchor', 'שכבה 1 · תרגילי העוגן')}
+        ${renderGroup(2, 'wb-support', 'שכבה 2 · תמיכה ואיזון')}
+        ${renderGroup(3, 'wb-core', 'פינישר בטן 3×3 + Dead Hang')}
+
+        <button type="button" class="weekly-start-day-btn" data-wb-start-day="${day.id}">
+          ▶ התחל ${day.shortLabel} (${loc === 'park' ? 'גינה' : 'בית'})
+        </button>
+      </article>
+    `;
+  }).join('');
+}
+
+function applyOverviewViewMode() {
+  const isWeekly = appState.viewMode === 'weekly';
+  const ov = $('view-overview');
+  ov.classList.toggle('is-weekly', isWeekly);
+
+  $('day-tabs').classList.toggle('is-hidden', isWeekly);
+  document.querySelector('.day-hero-card')?.classList.toggle('is-hidden', isWeekly);
+  $('exercise-list').classList.toggle('is-hidden', isWeekly);
+  document.querySelector('.sticky-cta-bar')?.classList.toggle('is-hidden', isWeekly);
+  $('weekly-board-section').classList.toggle('is-hidden', !isWeekly);
+
+  const toggleBtn = $('btn-toggle-weekly');
+  if (toggleBtn) {
+    toggleBtn.setAttribute('aria-pressed', String(isWeekly));
+    toggleBtn.querySelector('span').textContent = isWeekly ? '📋 תצוגת יום' : '📅 מבט שבועי';
+  }
+}
+
 function renderOverview() {
   renderResumeBanner();
+  applyOverviewViewMode();
+  if (appState.viewMode === 'weekly') {
+    renderWeeklyBoard();
+    return;
+  }
   renderLocationSwitcher();
   const day = getSelectedDay();
   const loc = getSelectedLocation();
@@ -1127,6 +1243,38 @@ function showToast(msg) {
 
 /* ==================== EVENT LISTENERS ==================== */
 function bindEvents() {
+  $('btn-toggle-weekly').addEventListener('click', () => {
+    soundEngine.tap();
+    appState.viewMode = appState.viewMode === 'weekly' ? 'day' : 'weekly';
+    renderOverview();
+  });
+
+  $('weekly-grid').addEventListener('click', (e) => {
+    const locBtn = e.target.closest('[data-wb-loc-day]');
+    if (locBtn) {
+      soundEngine.tap();
+      const dId = locBtn.dataset.wbLocDay;
+      const loc = locBtn.dataset.wbLoc;
+      appState.selectedLocations[dId] = loc;
+      renderWeeklyBoard();
+      return;
+    }
+    const exBtn = e.target.closest('[data-wb-day]');
+    if (exBtn) {
+      appState.selectedDayId = exBtn.dataset.wbDay;
+      renderDayTabs();
+      openActiveWorkout(Number(exBtn.dataset.wbExIdx));
+      return;
+    }
+    const startBtn = e.target.closest('[data-wb-start-day]');
+    if (startBtn) {
+      soundEngine.tap();
+      appState.selectedDayId = startBtn.dataset.wbStartDay;
+      renderDayTabs();
+      openWarmupModal();
+    }
+  });
+
   $('btn-cloud-auth').addEventListener('click', async () => {
     soundEngine.tap();
     if (getCurrentCloudUser()) {
