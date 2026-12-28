@@ -1,0 +1,20 @@
+{
+  "firestore": {
+    "database": "(default)",
+    "location": "me-west1",
+    "rules": "firestore.rules",
+    "indexes": "firestore.indexes.json"
+  },
+  "auth": {
+    "providers": {
+      "googleSignIn": {
+        "oAuthBrandDisplayName": "Antigravity Fitness",
+        "supportEmail": "sagi.appelbaum@gmail.com",
+        "authorizedRedirectUris": [
+          "https://antigravity-fitness-4c50e.firebaseapp.com/__/auth/handler",
+          "http://localhost:8123"
+        ]
+      }
+    }
+  }
+}

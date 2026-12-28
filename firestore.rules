@@ -1,0 +1,258 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Strictly per-user private personal fitness application.
+// No public reads or writes. No shared/cross-user collections.
+// No parent `users/{userId}` profile document is used; all user data
+// lives exclusively under the two subcollection paths below.
+//
+// Document: users/{userId}/fitness/state
+// Document ID: fixed literal `state`
+// Access: Authenticated owner only (request.auth.uid == userId)
+// Fields (all optional on partial merge writes, non-empty document required):
+//   - theme: string (optional, enum: 'dark' | 'light')
+//   - soundEnabled: bool (optional)
+//   - dayMode: string (optional, enum: 'normal' | 'post_surf' | 'tight_calves' | 'gudauri_taper')
+//   - customRestSec: map (optional, max 60 keys) - per-exercise rest durations in seconds
+//   - disabledExtraLeft: map (optional, max 60 keys) - per-exercise flags disabling extra left set
+//   - sipsToday: map (optional, allowed keys: ['date', 'count'])
+//       - date: string (optional, max 32 chars)
+//       - count: int (optional, 0..500)
+//   - overloadProgress: map (optional, max 60 keys) - per-exercise progressive overload state
+//   - records: map (optional, max 60 keys) - per-exercise personal best records
+//   - activeSession: null | map (optional, allowed keys:
+//       ['dayId', 'dayLabel', 'modeId', 'activeExIndex', 'activeSetNum', 'setLogs', 'updatedAt'])
+//   - updatedAt: timestamp | number >= 0 (optional) - last update timestamp
+//
+// Collection: users/{userId}/workouts/{workoutId}
+// Document ID: workout entry identifier (e.g. `w_<epochMs>`)
+// Access: Authenticated owner only (request.auth.uid == userId)
+// Fields:
+//   - id: string (required, 1..64 chars, immutable once set)
+//   - isoTimestamp: string (required, 1..40 chars) - ISO 8601 completion timestamp
+//   - date: string (required, 1..32 chars) - short formatted workout date
+//   - dayId: string (required, enum: 'push' | 'pull' | 'legs' | 'fullbody')
+//   - dayLabel: string (required, 1..40 chars) - short day label
+//   - titleHe: string (required, 1..160 chars) - Hebrew workout title
+//   - location: string (required, 1..80 chars) - workout location label
+//   - modeId: string (required, enum: 'normal' | 'post_surf' | 'tight_calves' | 'gudauri_taper')
+//   - isPartial: bool (required) - true if workout was saved partially
+//   - sipsCount: int (required, 0..500) - water sips logged for the day
+//   - exercises: list (required, max 30 entries; entries are bounded maps)
+//   - logText: string (required, 0..8000 chars) - formatted text log summary
+//   - createdAt: timestamp | number >= 0 (optional, immutable once set)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the request is from an authenticated Firebase user
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the target userId path
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Verify the incoming document contains only the allowed field names
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Verify the incoming document contains all required field names
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate a string within inclusive length bounds
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate a map within a maximum key count bound
+    function isBoundedMap(val, maxKeys) {
+      return val is map && val.size() <= maxKeys;
+    }
+
+    // Validate an optional bounded map field on a document
+    function isOptionalBoundedMap(data, field, maxKeys) {
+      return !(field in data) || isBoundedMap(data[field], maxKeys);
+    }
+
+    // Validate a Firestore timestamp or non-negative numeric epoch value
+    function isValidTimestampOrNumber(val) {
+      return val is timestamp || ((val is int || val is float) && val >= 0);
+    }
+
+    // Validate that a field, if already present on the existing document, is not changed or removed
+    function isImmutableFieldUnchanged(field) {
+      return !(field in resource.data) ||
+             (field in request.resource.data && request.resource.data[field] == resource.data[field]);
+    }
+
+    // Allowed workout day identifiers
+    function isValidDayId(val) {
+      return val is string && val in ['push', 'pull', 'legs', 'fullbody'];
+    }
+
+    // Allowed workout day mode identifiers
+    function isValidDayMode(val) {
+      return val is string && val in ['normal', 'post_surf', 'tight_calves', 'gudauri_taper'];
+    }
+
+    // ===============================================================
+    // Domain Validators (Used in BOTH create and update rules)
+    // ===============================================================
+
+    // Validate nested `sipsToday` map inside fitness/state
+    function isValidSipsToday(val) {
+      return val is map &&
+             val.keys().hasOnly(['date', 'count']) &&
+             (!('date' in val) || isBoundedString(val.date, 0, 32)) &&
+             (!('count' in val) || (val.count is int && val.count >= 0 && val.count <= 500));
+    }
+
+    // Validate nested `activeSession` map inside fitness/state
+    function isValidActiveSession(sess) {
+      return sess is map &&
+             sess.keys().hasOnly([
+               'dayId',
+               'dayLabel',
+               'modeId',
+               'activeExIndex',
+               'activeSetNum',
+               'setLogs',
+               'updatedAt'
+             ]) &&
+             (!('dayId' in sess) || isValidDayId(sess.dayId)) &&
+             (!('dayLabel' in sess) || isBoundedString(sess.dayLabel, 0, 40)) &&
+             (!('modeId' in sess) || isValidDayMode(sess.modeId)) &&
+             (!('activeExIndex' in sess) || (sess.activeExIndex is int && sess.activeExIndex >= 0 && sess.activeExIndex <= 50)) &&
+             (!('activeSetNum' in sess) || (sess.activeSetNum is int && sess.activeSetNum >= 0 && sess.activeSetNum <= 20)) &&
+             (!('setLogs' in sess) || isBoundedMap(sess.setLogs, 40)) &&
+             (!('updatedAt' in sess) || isBoundedString(sess.updatedAt, 0, 40) || isValidTimestampOrNumber(sess.updatedAt));
+    }
+
+    // Validate `users/{userId}/fitness/state` document
+    function isValidFitnessState(data) {
+      return data.size() > 0 &&
+             hasOnlyAllowedFields([
+               'theme',
+               'soundEnabled',
+               'dayMode',
+               'customRestSec',
+               'disabledExtraLeft',
+               'sipsToday',
+               'overloadProgress',
+               'records',
+               'activeSession',
+               'updatedAt'
+             ]) &&
+             (!('theme' in data) || (data.theme is string && data.theme in ['dark', 'light'])) &&
+             (!('soundEnabled' in data) || data.soundEnabled is bool) &&
+             (!('dayMode' in data) || isValidDayMode(data.dayMode)) &&
+             isOptionalBoundedMap(data, 'customRestSec', 60) &&
+             isOptionalBoundedMap(data, 'disabledExtraLeft', 60) &&
+             (!('sipsToday' in data) || isValidSipsToday(data.sipsToday)) &&
+             isOptionalBoundedMap(data, 'overloadProgress', 60) &&
+             isOptionalBoundedMap(data, 'records', 60) &&
+             (!('activeSession' in data) || data.activeSession == null || isValidActiveSession(data.activeSession)) &&
+             (!('updatedAt' in data) || isValidTimestampOrNumber(data.updatedAt));
+    }
+
+    // Validate an exercise entry inside a workout's `exercises` list
+    function isValidWorkoutExerciseEntry(entry) {
+      return entry is map &&
+             entry.size() <= 15 &&
+             (!('id' in entry) || isBoundedString(entry.id, 1, 64)) &&
+             (!('nameHe' in entry) || isBoundedString(entry.nameHe, 1, 160)) &&
+             (!('nameEn' in entry) || isBoundedString(entry.nameEn, 1, 160)) &&
+             (!('setsLogged' in entry) || (entry.setsLogged is list && entry.setsLogged.size() <= 20));
+    }
+
+    // Validate `users/{userId}/workouts/{workoutId}` document
+    function isValidWorkout(data) {
+      return hasOnlyAllowedFields([
+               'id',
+               'isoTimestamp',
+               'date',
+               'dayId',
+               'dayLabel',
+               'titleHe',
+               'location',
+               'modeId',
+               'isPartial',
+               'sipsCount',
+               'exercises',
+               'logText',
+               'createdAt'
+             ]) &&
+             hasRequiredFields([
+               'id',
+               'isoTimestamp',
+               'date',
+               'dayId',
+               'dayLabel',
+               'titleHe',
+               'location',
+               'modeId',
+               'isPartial',
+               'sipsCount',
+               'exercises',
+               'logText'
+             ]) &&
+             isBoundedString(data.id, 1, 64) &&
+             isBoundedString(data.isoTimestamp, 1, 40) &&
+             isBoundedString(data.date, 1, 32) &&
+             isValidDayId(data.dayId) &&
+             isBoundedString(data.dayLabel, 1, 40) &&
+             isBoundedString(data.titleHe, 1, 160) &&
+             isBoundedString(data.location, 1, 80) &&
+             isValidDayMode(data.modeId) &&
+             data.isPartial is bool &&
+             data.sipsCount is int && data.sipsCount >= 0 && data.sipsCount <= 500 &&
+             data.exercises is list && data.exercises.size() <= 30 &&
+             (data.exercises.size() == 0 || isValidWorkoutExerciseEntry(data.exercises[0])) &&
+             isBoundedString(data.logText, 0, 8000) &&
+             (!('createdAt' in data) || isValidTimestampOrNumber(data.createdAt));
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // Per-user single fitness settings/state document
+    match /users/{userId}/fitness/state {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidFitnessState(request.resource.data);
+      allow update: if isOwner(userId) && isValidFitnessState(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    // Per-user workout history documents
+    match /users/{userId}/workouts/{workoutId} {
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidWorkout(request.resource.data);
+      allow update: if isOwner(userId) &&
+                       isValidWorkout(request.resource.data) &&
+                       isImmutableFieldUnchanged('id') &&
+                       isImmutableFieldUnchanged('createdAt');
+      allow delete: if isOwner(userId);
+    }
+
+    // Default deny for all other documents and subcollections
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -1636,3 +1636,47 @@
   color: var(--cta-text);
   border-color: transparent;
 }
+
+/* ==================== FIREBASE CLOUD SYNC PILL ==================== */
+.cloud-pill-btn {
+  height: 38px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.18s ease;
+}
+
+.cloud-pill-btn:hover {
+  border-color: var(--accent-primary-border);
+  background: var(--bg-card-hover);
+}
+
+.cloud-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.cloud-pill-btn.is-synced .cloud-dot {
+  background: var(--success);
+  box-shadow: 0 0 8px var(--success);
+}
+
+.cloud-pill-btn.is-syncing .cloud-dot {
+  background: #f59e0b;
+}
+
+.cloud-pill-btn.is-error .cloud-dot {
+  background: var(--muscle-primary);
+}

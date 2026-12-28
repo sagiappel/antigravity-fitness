@@ -10,6 +10,15 @@ import { renderMuscleThumbnailSVG } from './components/MuscleMiniMap.js';
 import { AnatomicalViewer } from './three/AnatomicalScene.js?v=5';
 import { soundEngine } from './utils/audio.js';
 import {
+  deleteWorkoutFromCloud,
+  getCurrentCloudUser,
+  initFirebaseSync,
+  pushStateToCloud,
+  pushWorkoutToCloud,
+  signInWithGoogle,
+  signOutCloud,
+} from './utils/firebaseSync.js?v=6';
+import {
   buildFullExportReport,
   clearActiveSession,
   deleteHistoryEntry,
@@ -24,7 +33,7 @@ import {
   saveState,
   setExerciseOverloadStage,
   setExerciseRestSec,
-} from './utils/storage.js';
+} from './utils/storage.js?v=6';
 
 const CIRCUMFERENCE = 2 * Math.PI * 27; // r=27 in compact dock SVG
 const BIG_CIRCUMFERENCE = 2 * Math.PI * 78; // r=78 in big timer overlay SVG
@@ -52,7 +61,7 @@ const appState = {
 const $ = (id) => document.getElementById(id);
 
 function init() {
-  applyTheme(appState.persisted.theme);
+  applyTheme(appState.persisted.theme, false);
   soundEngine.setEnabled(appState.persisted.soundEnabled);
   updateCountdown();
   renderDayTabs();
@@ -60,12 +69,86 @@ function init() {
   renderOverview();
   updateHydrationDisplays();
   bindEvents();
+  setupCloudSync();
 }
 
-function applyTheme(theme) {
+function setupCloudSync() {
+  const btn = $('btn-cloud-auth');
+  const label = $('cloud-btn-label');
+
+  initFirebaseSync({
+    getLocalState: () => appState.persisted,
+    onAuthChange: (user) => {
+      if (!btn || !label) return;
+      if (user) {
+        const firstName = (user.displayName || '').split(' ')[0] || 'מסונכרן';
+        label.textContent = `☁ ${firstName}`;
+        $('cloud-account-info').textContent = `מחובר כ-${user.email || user.displayName} — כל הנתונים מסונכרנים אוטומטית בענן (Firebase · Tel Aviv).`;
+      } else {
+        label.textContent = '☁ התחבר';
+        btn.classList.remove('is-synced', 'is-syncing', 'is-error');
+      }
+    },
+    onSyncStatus: (status) => {
+      if (!btn) return;
+      btn.classList.remove('is-synced', 'is-syncing', 'is-error');
+      if (status === 'synced') btn.classList.add('is-synced');
+      else if (status === 'syncing') btn.classList.add('is-syncing');
+      else if (status === 'error') btn.classList.add('is-error');
+    },
+    onRemoteState: (remote) => {
+      // Merge authoritative remote state into local state cleanly
+      if (remote.theme) applyTheme(remote.theme, false);
+      if (typeof remote.soundEnabled === 'boolean') {
+        appState.persisted.soundEnabled = remote.soundEnabled;
+        soundEngine.setEnabled(remote.soundEnabled);
+        const sIcon = $('sound-icon');
+        if (sIcon) sIcon.textContent = remote.soundEnabled ? '🔊' : '🔇';
+      }
+      if (remote.dayMode) appState.persisted.dayMode = remote.dayMode;
+      if (remote.customRestSec) appState.persisted.customRestSec = { ...remote.customRestSec };
+      if (remote.disabledExtraLeft) appState.persisted.disabledExtraLeft = { ...remote.disabledExtraLeft };
+      if (remote.sipsToday) appState.persisted.sipsToday = { ...remote.sipsToday };
+      if (remote.overloadProgress) {
+        appState.persisted.overloadProgress = {
+          ...appState.persisted.overloadProgress,
+          ...remote.overloadProgress,
+        };
+      }
+      if (remote.records) {
+        appState.persisted.records = {
+          ...appState.persisted.records,
+          ...remote.records,
+        };
+      }
+      if ('activeSession' in remote) {
+        appState.persisted.activeSession = remote.activeSession;
+      }
+      saveState(appState.persisted);
+      renderDayModes();
+      updateHydrationDisplays();
+      if ($('view-overview').classList.contains('is-active')) {
+        renderOverview();
+      }
+    },
+    onRemoteWorkouts: (remoteHistory) => {
+      if (Array.isArray(remoteHistory)) {
+        appState.persisted.history = remoteHistory;
+        saveState(appState.persisted);
+      }
+    },
+  });
+}
+
+function syncStateNow(immediate = false) {
+  pushStateToCloud(appState.persisted, immediate);
+}
+
+function applyTheme(theme, shouldSync = true) {
   const safeTheme = theme === 'light' ? 'light' : 'dark';
   appState.persisted.theme = safeTheme;
   saveState(appState.persisted);
+  if (shouldSync) syncStateNow();
   document.documentElement.setAttribute('data-theme', safeTheme);
 
   const metaTheme = $('meta-theme-color');
@@ -111,6 +194,7 @@ function updateHydrationDisplays() {
 function handleSip() {
   soundEngine.tap();
   const count = incrementSip(appState.persisted);
+  syncStateNow();
   updateHydrationDisplays();
   $('btn-active-water')?.classList.remove('is-reminding');
   showToast(`💧 נרשם שלוק מים (${count} היום)`);
@@ -165,6 +249,7 @@ function persistCurrentSession() {
     setLogs: appState.setLogs,
     updatedAt: new Date().toISOString(),
   });
+  syncStateNow();
 }
 
 function renderResumeBanner() {
@@ -378,6 +463,7 @@ function discardCurrentActiveWorkout() {
   stopTimer();
   appState.setLogs = {};
   clearActiveSession(appState.persisted);
+  syncStateNow(true);
   $('modal-exit-workout').classList.add('is-hidden');
   exitActiveWorkout(false);
   showToast('🗑 האימון הנוכחי נמחק ולא נספר');
@@ -884,6 +970,10 @@ function completeEntireWorkout(isPartial = false) {
       isPartial,
     }
   );
+  // Push completed workout & updated records/overload state to Firestore!
+  const savedEntry = appState.persisted.history.find((h) => h.id === entryId);
+  if (savedEntry) pushWorkoutToCloud(savedEntry);
+  syncStateNow(true);
   appState.lastCompletedMeta = { entryId, rollbackSnapshot };
   $('summary-title').textContent = isPartial
     ? 'אימון חלקי נשמר!'
@@ -1000,6 +1090,43 @@ function showToast(msg) {
 
 /* ==================== EVENT LISTENERS ==================== */
 function bindEvents() {
+  $('btn-cloud-auth').addEventListener('click', async () => {
+    soundEngine.tap();
+    if (getCurrentCloudUser()) {
+      $('modal-cloud').classList.remove('is-hidden');
+      return;
+    }
+    try {
+      showToast('☁ פותח התחברות Google...');
+      const user = await signInWithGoogle();
+      if (user) showToast(`☁ מחובר! סנכרון פעיל עבור ${user.displayName || user.email}`);
+    } catch (err) {
+      if (err?.code === 'auth/popup-closed-by-user') return;
+      if (err?.code === 'auth/unauthorized-domain') {
+        showToast('⚠️ הדומיין עדיין לא אושר ב-Firebase Auth');
+      } else {
+        showToast(`⚠️ שגיאת התחברות: ${err?.code || 'נסה שוב'}`);
+      }
+    }
+  });
+
+  $('btn-cloud-force-sync').addEventListener('click', async () => {
+    soundEngine.tap();
+    syncStateNow(true);
+    for (const w of (appState.persisted.history || []).slice(0, 20)) {
+      if (w?.id) await pushWorkoutToCloud(w);
+    }
+    $('modal-cloud').classList.add('is-hidden');
+    showToast('☁ סונכרן בהצלחה לענן!');
+  });
+
+  $('btn-cloud-signout').addEventListener('click', async () => {
+    soundEngine.tap();
+    await signOutCloud();
+    $('modal-cloud').classList.add('is-hidden');
+    showToast('התנתקת מהענן (הנתונים שמורים מקומית)');
+  });
+
   $('btn-theme-toggle').addEventListener('click', toggleTheme);
   $('btn-active-theme').addEventListener('click', toggleTheme);
 
@@ -1029,6 +1156,7 @@ function bindEvents() {
     soundEngine.tap();
     appState.persisted.dayMode = btn.dataset.modeId;
     saveState(appState.persisted);
+    syncStateNow();
     renderDayModes();
     renderOverview();
   });
@@ -1072,6 +1200,7 @@ function bindEvents() {
   $('btn-discard-saved-session').addEventListener('click', () => {
     soundEngine.tap();
     clearActiveSession(appState.persisted);
+    syncStateNow(true);
     renderResumeBanner();
     showToast('🗑 האימון הפעיל נמחק ולא נספר');
   });
@@ -1091,12 +1220,14 @@ function bindEvents() {
   $('btn-summary-discard').addEventListener('click', () => {
     if (appState.lastCompletedMeta) {
       deleteHistoryEntry(appState.persisted, appState.lastCompletedMeta.entryId);
+      deleteWorkoutFromCloud(appState.lastCompletedMeta.entryId);
       if (appState.lastCompletedMeta.rollbackSnapshot) {
         appState.persisted.records = appState.lastCompletedMeta.rollbackSnapshot.records;
         appState.persisted.overloadProgress =
           appState.lastCompletedMeta.rollbackSnapshot.overloadProgress;
         saveState(appState.persisted);
       }
+      syncStateNow(true);
       appState.lastCompletedMeta = null;
     }
     $('modal-summary').classList.add('is-hidden');
@@ -1219,6 +1350,7 @@ function bindEvents() {
     const sec = Number(btn.dataset.restSec);
     soundEngine.tap();
     setExerciseRestSec(appState.persisted, ex.id, sec);
+    syncStateNow();
     renderRestPicker(ex);
     if (appState.timer.mode === 'rest') {
       startRestTimer(sec);
@@ -1234,6 +1366,7 @@ function bindEvents() {
     if (!ex) return;
     soundEngine.tap();
     setExerciseRestSec(appState.persisted, ex.id, null);
+    syncStateNow();
     renderRestPicker(ex);
     if (appState.timer.mode === 'rest') {
       startRestTimer(ex.restSec || 90);
@@ -1250,6 +1383,7 @@ function bindEvents() {
     if (!ex || !ex.overloadStages) return;
     const nextIdx = Math.min((ex.activeStageIndex ?? 0) + 1, ex.overloadStages.length - 1);
     setExerciseOverloadStage(appState.persisted, ex.id, nextIdx);
+    syncStateNow();
     refreshCurrentActiveExercises();
     renderActiveExercise();
     showToast(`⬆️ עלית ל-${getCurrentExercise().activeStageLabel}!`);
@@ -1260,6 +1394,7 @@ function bindEvents() {
     if (!ex) return;
     appState.persisted.disabledExtraLeft[ex.id] = true;
     saveState(appState.persisted);
+    syncStateNow();
     $('left-extra-bar').classList.add('is-hidden');
     showToast('כובה סט האקסטרה לשמאל בתרגיל זה');
   });
@@ -1328,7 +1463,8 @@ function bindEvents() {
     try {
       const text = await file.text();
       appState.persisted = importRawJsonBackup(text);
-      applyTheme(appState.persisted.theme);
+      syncStateNow(true);
+      applyTheme(appState.persisted.theme, false);
       renderDayModes();
       renderOverview();
       updateHydrationDisplays();
@@ -1356,6 +1492,7 @@ function bindEvents() {
       if (!ex) return;
       const nextIdx = Math.max(0, (ex.activeStageIndex ?? 0) - 1);
       setExerciseOverloadStage(appState.persisted, ex.id, nextIdx);
+      syncStateNow();
       refreshCurrentActiveExercises();
       renderActiveExercise();
       showToast(`עברת ל-${getCurrentExercise().activeStageLabel}`);
@@ -1368,6 +1505,7 @@ function bindEvents() {
       if (!ex || !ex.overloadStages) return;
       const nextIdx = Math.min((ex.activeStageIndex ?? 0) + 1, ex.overloadStages.length - 1);
       setExerciseOverloadStage(appState.persisted, ex.id, nextIdx);
+      syncStateNow();
       refreshCurrentActiveExercises();
       renderActiveExercise();
       showToast(`⬆️ עברת ל-${getCurrentExercise().activeStageLabel}`);
@@ -1379,6 +1517,7 @@ function bindEvents() {
       const exId = sumAdv.dataset.exId;
       const nextStage = Number(sumAdv.dataset.nextStage);
       setExerciseOverloadStage(appState.persisted, exId, nextStage);
+      syncStateNow();
       sumAdv.disabled = true;
       sumAdv.textContent = '✓ עודכן!';
       renderOverview();
@@ -1390,6 +1529,7 @@ function bindEvents() {
     if (deleteHist) {
       const id = deleteHist.dataset.entryId;
       deleteHistoryEntry(appState.persisted, id);
+      deleteWorkoutFromCloud(id);
       openHistoryModal();
       showToast('🗑 האימון נמחק מההיסטוריה');
       return;

@@ -39,6 +39,10 @@
           </div>
 
           <div class="header-actions">
+            <button id="btn-cloud-auth" class="cloud-pill-btn" title="סנכרון ענן (Firebase + Google)" aria-label="סנכרון ענן">
+              <span class="cloud-dot" id="cloud-dot" aria-hidden="true"></span>
+              <span id="cloud-btn-label">☁ התחבר</span>
+            </button>
             <button id="btn-export-all" class="icon-btn" title="ייצוא דוח מלא לסוכן/קריאה" aria-label="ייצוא דוח מלא">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             </button>
@@ -387,10 +391,25 @@
       </div>
     </div>
 
+    <!-- ==================== MODAL: FIREBASE CLOUD ACCOUNT ==================== -->
+    <div id="modal-cloud" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="cloud-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="cloud-modal-title">סנכרון ענן · Firebase</h2>
+          <button class="icon-btn icon-btn-sm modal-close-btn" data-close-modal="modal-cloud" type="button" aria-label="סגור">✕</button>
+        </div>
+        <p class="modal-subtitle" id="cloud-account-info">מחובר עם חשבון Google — כל האימונים, השיאים, שלבי ה-Overload וזמני המנוחה מסתנכרנים אוטומטית בין הטלפון למחשב.</p>
+        <div class="modal-actions">
+          <button id="btn-cloud-force-sync" class="primary-cta-btn" type="button">🔄 סנכרן עכשיו לענן</button>
+          <button id="btn-cloud-signout" class="secondary-btn danger-btn" type="button">התנתק מחשבון Google</button>
+        </div>
+      </div>
+    </div>
+
     <!-- Subtle Toast Notification -->
     <div id="toast" class="toast is-hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./src/app.js?v=5"></script>
+  <script type="module" src="./src/app.js?v=6"></script>
 </body>
 </html>
