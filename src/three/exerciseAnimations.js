@@ -2834,4 +2834,45 @@ export const EXERCISE_ANIMATIONS = {
       setHand(rig, 'both', 'grip');
     },
   },
+
+  /* =========================================================================
+     39. HEROIC ANATOMICAL RANK SHOWCASE POSE (Standing athletic A-pose for
+         3D Muscle Tier Explorer — clean front/back muscle visibility, calm
+         athletic breathing micro-motion, zero props!)
+     ========================================================================= */
+  rank_showcase: {
+    order: 'iso',
+    camera: { pos: [0.22, 1.08, 3.05], target: [0.0, 0.96, 0.0] },
+    animate(rig, props, t, phaseInfo) {
+      const breath = Math.sin(phaseInfo.elapsed * 1.45);
+      rig.pelvis.position.set(0, RIG_DIMS.PELVIS_STAND_Y, 0);
+      rig.pelvis.rotation.set(0, 0, 0);
+      rig.spineLower.rotation.set(0.015, 0, 0);
+      rig.spineUpper.rotation.set(-0.02 + breath * 0.01, 0, 0);
+      rig.neck.rotation.set(0.02, 0, 0);
+
+      // Proud athletic shoulders (slight retraction/depression so chest, lats, delts & traps pop!)
+      setScapula(rig, 0.004, -0.010, -0.010);
+
+      // Athletic shoulder-width stance with slight outward foot angle
+      rig.leftHip.rotation.set(-0.02, 0.05, 0.075);
+      rig.rightHip.rotation.set(-0.02, -0.05, -0.075);
+      rig.leftKnee.rotation.set(0.04, 0, 0);
+      rig.rightKnee.rotation.set(0.04, 0, 0);
+      keepFootFlatWorld(rig.leftFoot, 0.0);
+      keepFootFlatWorld(rig.rightFoot, 0.0);
+      setToes(rig, 0, 0);
+
+      // Clean anatomical A-pose (~18° shoulder abduction, slight athletic elbow bend so biceps/triceps/forearms are all clickable!)
+      rig.leftShoulder.rotation.order = 'XZY';
+      rig.leftShoulder.rotation.set(0.04, 0.14, 0.30 + breath * 0.012);
+      rig.leftElbow.rotation.set(-0.22, 0, 0);
+
+      rig.rightShoulder.rotation.order = 'XZY';
+      rig.rightShoulder.rotation.set(0.04, -0.14, -0.30 - breath * 0.012);
+      rig.rightElbow.rotation.set(-0.22, 0, 0);
+
+      setHand(rig, 'both', 'neutral');
+    },
+  },
 };

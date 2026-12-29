@@ -8,8 +8,9 @@ import {
   getDayWarmup,
 } from './data/workouts.js?v=11';
 import { renderMuscleThumbnailSVG } from './components/MuscleMiniMap.js';
-import { AnatomicalViewer } from './three/AnatomicalScene.js?v=11';
+import { AnatomicalViewer } from './three/AnatomicalScene.js?v=12';
 import { soundEngine } from './utils/audio.js';
+import { RANK_TIERS, computeAllMuscleRanks } from './utils/muscleRanks.js?v=12';
 import {
   addCloudWaterSip,
   deleteWorkoutFromCloud,
@@ -55,6 +56,9 @@ const appState = {
   lastCompletedMeta: null, // { entryId, rollbackSnapshot } for 1-tap discard of test workouts
   isSlowMo: false,
   viewer: null,
+  rankViewer: null,
+  rankSelectedMuscleId: 'lats',
+  rankCameraSide: 'front',
   timer: {
     mode: 'idle', // 'idle' | 'rest' | 'prep' | 'hold'
     totalSec: 90,
@@ -132,6 +136,9 @@ function setupCloudSync() {
       if ($('view-overview').classList.contains('is-active')) {
         renderOverview();
       }
+      if ($('view-ranks')?.classList.contains('is-active')) {
+        renderRanksView();
+      }
     },
     onMergedWorkouts: (mergedHistory) => {
       if (Array.isArray(mergedHistory)) {
@@ -140,6 +147,9 @@ function setupCloudSync() {
         autoClearCompletedZombieSession();
         if (!$('modal-history').classList.contains('is-hidden')) {
           openHistoryModal();
+        }
+        if ($('view-ranks')?.classList.contains('is-active')) {
+          renderRanksView();
         }
       }
     },
@@ -189,8 +199,17 @@ function applyTheme(theme, shouldSync = true) {
   const activeIcon = $('active-theme-icon');
   if (activeIcon) activeIcon.textContent = safeTheme === 'dark' ? '☀️' : '🌙';
 
+  const ranksIcon = $('ranks-theme-icon');
+  if (ranksIcon) ranksIcon.textContent = safeTheme === 'dark' ? '☀️' : '🌙';
+
   if (appState.viewer) {
     appState.viewer.setTheme(safeTheme);
+  }
+  if (appState.rankViewer) {
+    appState.rankViewer.setTheme(safeTheme);
+    if ($('view-ranks')?.classList.contains('is-active')) {
+      renderRanksView();
+    }
   }
 }
 
@@ -1303,8 +1322,250 @@ function showToast(msg, { prominent = false, duration = 2500 } = {}) {
   }, duration);
 }
 
+/* ==================== 3D MUSCLE STRENGTH RANK EXPLORER ==================== */
+function openRanksView() {
+  soundEngine.tap();
+  $('view-overview').classList.remove('is-active');
+  $('view-overview').setAttribute('aria-hidden', 'true');
+  $('view-ranks').classList.add('is-active');
+  $('view-ranks').setAttribute('aria-hidden', 'false');
+  window.scrollTo({ top: 0, behavior: 'instant' });
+
+  const data = computeAllMuscleRanks(appState.persisted);
+  if (!data.byId[appState.rankSelectedMuscleId]) {
+    appState.rankSelectedMuscleId = 'lats';
+  }
+  const initialSide = data.byId[appState.rankSelectedMuscleId]?.sideView || 'front';
+  appState.rankCameraSide = initialSide;
+
+  if (!appState.rankViewer) {
+    appState.rankViewer = new AnatomicalViewer($('rank-three-container'), {
+      theme: appState.persisted.theme,
+    });
+  }
+  appState.rankViewer.setRankMode({
+    rankMap: data.byId,
+    selectedMuscleId: appState.rankSelectedMuscleId,
+    onSelectMuscle: (muscleId) => {
+      soundEngine.tap();
+      selectRankMuscle(muscleId, false);
+    },
+  });
+  appState.rankViewer.setRankCameraSide(initialSide);
+
+  requestAnimationFrame(() => appState.rankViewer?.resize());
+  renderRanksView(data);
+}
+
+function exitRanksView() {
+  soundEngine.tap();
+  if (appState.rankViewer) {
+    appState.rankViewer.destroy();
+    appState.rankViewer = null;
+  }
+  $('view-ranks').classList.remove('is-active');
+  $('view-ranks').setAttribute('aria-hidden', 'true');
+  $('view-overview').classList.add('is-active');
+  $('view-overview').setAttribute('aria-hidden', 'false');
+  renderOverview();
+}
+
+function selectRankMuscle(muscleId, autoFlipCamera = true) {
+  const data = computeAllMuscleRanks(appState.persisted);
+  if (!data.byId[muscleId]) return;
+  appState.rankSelectedMuscleId = muscleId;
+  if (autoFlipCamera) {
+    const side = data.byId[muscleId].sideView || 'front';
+    appState.rankCameraSide = side;
+    appState.rankViewer?.setRankCameraSide(side);
+  }
+  appState.rankViewer?.updateRankData(data.byId, muscleId);
+  renderRanksView(data);
+}
+
+function toggleRankCameraSide() {
+  soundEngine.tap();
+  appState.rankCameraSide = appState.rankCameraSide === 'front' ? 'back' : 'front';
+  appState.rankViewer?.setRankCameraSide(appState.rankCameraSide);
+  updateRankSideLabels();
+}
+
+function updateRankSideLabels() {
+  const isBack = appState.rankCameraSide === 'back';
+  const sidePill = $('rank-side-pill');
+  if (sidePill) sidePill.textContent = isBack ? 'תצוגת גב' : 'תצוגת חזית';
+  const flipBtn = $('btn-rank-flip');
+  if (flipBtn) flipBtn.querySelector('span').textContent = isBack ? '🔄 סובב לחזית' : '🔄 סובב לגב';
+}
+
+function getTierTextColor(tier) {
+  if (!tier) return '#94a3b8';
+  return appState.persisted.theme === 'light' && tier.lightTextHex ? tier.lightTextHex : tier.colorHex;
+}
+
+function renderRanksView(precomputed = null) {
+  const data = precomputed || computeAllMuscleRanks(appState.persisted);
+  const selected = data.byId[appState.rankSelectedMuscleId] || data.list[0];
+
+  // Overall athlete rank pill
+  const overallPill = $('rank-overall-pill');
+  if (overallPill) {
+    const ov = data.overall.tier;
+    const ovText = getTierTextColor(ov);
+    overallPill.textContent = `${ov.icon} כללי: ${ov.nameHe}`;
+    overallPill.style.borderColor = ovText;
+    overallPill.style.color = ovText;
+  }
+  const overallSub = $('rank-overall-sub');
+  if (overallSub) {
+    const nextTxt = data.overall.nextTier
+      ? ` · ${data.overall.progressPct}% בדרך ל-${data.overall.nextTier.icon} ${data.overall.nextTier.nameHe}`
+      : ' · רמת שיא!';
+    overallSub.textContent = `${data.rankedCount}/${data.totalCount} שרירים מדורגים${nextTxt}`;
+  }
+
+  // Tier legend strip (Iron -> Diamond)
+  const legendEl = $('ranks-legend-bar');
+  if (legendEl) {
+    legendEl.innerHTML = RANK_TIERS.filter((t) => t.level > 0)
+      .map(
+        (t) => `
+          <span class="rank-legend-chip">
+            <span class="rank-legend-dot" style="background:${t.colorHex}"></span>
+            <span>${t.icon} ${t.nameHe}</span>
+          </span>
+        `
+      )
+      .join('');
+  }
+
+  updateRankSideLabels();
+  appState.rankViewer?.updateRankData(data.byId, selected.id);
+
+  // Selected Muscle Detail Card
+  const detailEl = $('rank-detail-card');
+  if (detailEl && selected) {
+    const t = selected.tier;
+    const nt = selected.nextTier;
+    const tText = getTierTextColor(t);
+    const ntText = nt ? getTierTextColor(nt) : tText;
+    const ladderHtml = selected.ladder
+      .map((stepText, idx) => {
+        const tierObj = RANK_TIERS[idx + 1];
+        const tierObjText = getTierTextColor(tierObj);
+        const isCurrent = t.level === idx + 1;
+        const isUnlocked = t.level > idx + 1;
+        const isNext = t.level === idx;
+        const cls = isCurrent
+          ? 'is-current'
+          : isUnlocked
+          ? 'is-unlocked'
+          : isNext
+          ? 'is-next'
+          : '';
+        const statusTag = isCurrent
+          ? `<span class="rank-ladder-tag" style="background:${tierObj.colorHex}26;color:${tierObjText}">◀ כאן אתה</span>`
+          : isUnlocked
+          ? `<span class="rank-ladder-tag" style="color:var(--success)">✓ נפתח</span>`
+          : isNext
+          ? `<span class="rank-ladder-tag" style="background:rgba(16,185,129,0.16);color:var(--success)">היעד הבא</span>`
+          : '';
+        return `
+          <div class="rank-ladder-row ${cls}">
+            <span class="rank-legend-dot" style="background:${tierObj.colorHex}"></span>
+            <span>${stepText}</span>
+            ${statusTag}
+          </div>
+        `;
+      })
+      .join('');
+
+    detailEl.innerHTML = `
+      <div class="rank-detail-top">
+        <div>
+          <h3 class="rank-muscle-title">${selected.nameHe}</h3>
+          <div class="rank-muscle-en">${selected.nameEn} · ${t.percentile}</div>
+        </div>
+        <span class="rank-tier-badge" style="background:${t.colorHex}22;color:${tText};border-color:${tText}80">
+          <span>${t.icon}</span>
+          <span>${t.nameHe}</span>
+        </span>
+      </div>
+
+      <div class="rank-progress-block">
+        <div class="rank-progress-labels">
+          <span>התקדמות לדרגה הבאה</span>
+          <span style="color:${ntText}">
+            ${nt ? `${selected.progressPct}% בדרך ל-${nt.icon} ${nt.nameHe}` : '💎 דרגת שיא!'}
+          </span>
+        </div>
+        <div class="rank-progress-track">
+          <div class="rank-progress-fill" style="width:${selected.progressPct}%;background:linear-gradient(90deg, ${t.colorHex}, ${nt ? nt.colorHex : t.colorHex})"></div>
+        </div>
+      </div>
+
+      <div class="rank-info-box">
+        <span class="rank-info-label">📊 למה זה הדירוג שלי?</span>
+        <span class="rank-info-val">${selected.basis}</span>
+      </div>
+
+      <div class="rank-info-box rank-next-box">
+        <span class="rank-info-label">🎯 איך לפתוח ${nt ? `${nt.icon} ${nt.nameHe}` : 'רמה עליונה'}?</span>
+        <span class="rank-info-val">${selected.nextGoalText}</span>
+      </div>
+
+      <div class="rank-ladder-list">
+        <span class="rank-info-label" style="margin-bottom:2px;">🏆 סולם הדרגות לשריר זה (ברזל → יהלום):</span>
+        ${ladderHtml}
+      </div>
+    `;
+  }
+
+  // Interactive Quick-Select Muscle Grid
+  const gridEl = $('ranks-muscle-grid');
+  if (gridEl) {
+    gridEl.innerHTML = data.list
+      .map((m) => {
+        const isSel = m.id === selected.id;
+        const mText = getTierTextColor(m.tier);
+        return `
+          <button
+            type="button"
+            class="rank-muscle-pill ${isSel ? 'is-selected' : ''}"
+            data-rank-muscle-id="${m.id}"
+            style="${isSel ? `border-color:${mText};background:${m.tier.colorHex}18` : ''}"
+          >
+            <span class="rank-pill-left">
+              <span class="rank-legend-dot" style="background:${m.tier.colorHex}"></span>
+              <span class="rank-pill-name">${m.nameHe}</span>
+            </span>
+            <span class="rank-pill-tier" style="color:${mText}">${m.tier.icon} ${m.tier.nameHe}</span>
+          </button>
+        `;
+      })
+      .join('');
+  }
+}
+
 /* ==================== EVENT LISTENERS ==================== */
 function bindEvents() {
+  $('btn-open-ranks')?.addEventListener('click', openRanksView);
+  $('btn-exit-ranks')?.addEventListener('click', exitRanksView);
+  $('btn-rank-flip')?.addEventListener('click', toggleRankCameraSide);
+  $('btn-rank-reset-cam')?.addEventListener('click', () => {
+    soundEngine.tap();
+    appState.rankViewer?.setRankCameraSide(appState.rankCameraSide);
+  });
+  $('btn-ranks-theme')?.addEventListener('click', () => {
+    soundEngine.tap();
+    applyTheme(appState.persisted.theme === 'dark' ? 'light' : 'dark');
+  });
+  $('ranks-muscle-grid')?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-rank-muscle-id]');
+    if (!btn) return;
+    soundEngine.tap();
+    selectRankMuscle(btn.dataset.rankMuscleId, true);
+  });
   $('toast')?.addEventListener('click', () => {
     clearTimeout(toastTimer);
     $('toast')?.classList.add('is-hidden');

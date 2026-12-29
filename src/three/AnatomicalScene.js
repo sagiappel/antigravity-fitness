@@ -6,7 +6,7 @@ import {
   RIG_DIMS,
   resetRigAndProps,
   smoothstep,
-} from './exerciseAnimations.js?v=11';
+} from './exerciseAnimations.js?v=12';
 
 export const ALL_MUSCLE_IDS = [
   'upper_chest',
@@ -710,6 +710,19 @@ export class AnatomicalViewer {
     this._proceduralTextures = [];
     this.muscleMeshes = [];
     this._handPoseSetThisFrame = { left: false, right: false };
+
+    // 3D Muscle Rank Showcase mode state + raycaster
+    this.rankMode = false;
+    this.rankMap = null;
+    this.selectedRankMuscleId = null;
+    this.onRankMuscleSelect = null;
+    this.rankCameraSide = 'front';
+    this._raycaster = new THREE.Raycaster();
+    this._pointerNdc = new THREE.Vector2();
+    this._pointerDownPos = { x: 0, y: 0 };
+    this._onPointerDown = null;
+    this._onPointerUp = null;
+    this._onPointerMove = null;
 
     // Build Studio PBR Three.js Core
     this._initRendererAndScene();
@@ -2544,6 +2557,100 @@ export class AnatomicalViewer {
     this.isTransitioningCam = true;
   }
 
+  /**
+   * Switches viewer into Interactive 3D Muscle Rank Showcase mode:
+   * - Paints all 22 muscles with their earned Iron -> Diamond metallic/gem PBR tiers
+   * - Enables direct 3D tap/click muscle selection via Three.js Raycaster
+   * - Supports smooth Front <-> Back 180° flip
+   */
+  setRankMode({ rankMap, selectedMuscleId = 'lats', onSelectMuscle = null }) {
+    this.rankMode = true;
+    this.rankMap = rankMap || {};
+    this.selectedRankMuscleId = selectedMuscleId;
+    this.onRankMuscleSelect = onSelectMuscle;
+    this.rankCameraSide = 'front';
+
+    this.setExercise({
+      animId: 'rank_showcase',
+      primaryMuscles: ALL_MUSCLE_IDS,
+      secondaryMuscles: [],
+      isIsometric: true,
+    });
+
+    this._bindRankPointerEvents();
+    this._updateMuscleVisibility();
+    this._updateMuscleMaterials(0.5);
+  }
+
+  updateRankData(rankMap, selectedMuscleId) {
+    if (!this.rankMode) return;
+    if (rankMap) this.rankMap = rankMap;
+    if (selectedMuscleId !== undefined) this.selectedRankMuscleId = selectedMuscleId;
+    this._updateMuscleVisibility();
+    this._updateMuscleMaterials(0.5);
+  }
+
+  setRankCameraSide(side = 'front') {
+    this.rankCameraSide = side === 'back' ? 'back' : 'front';
+    const z = this.rankCameraSide === 'back' ? -3.05 : 3.05;
+    const x = this.rankCameraSide === 'back' ? -0.22 : 0.22;
+    this.baseCamPos.set(x, 1.08, z);
+    this.baseCamLook.set(0.0, 0.96, 0.0);
+    this._updateFramedDefaults();
+    this.targetCamPos.copy(this.defaultCamPos);
+    this.targetCamLook.copy(this.defaultCamLook);
+    this.isTransitioningCam = true;
+  }
+
+  _pickMuscleAtClientPoint(clientX, clientY) {
+    if (!this.renderer || !this.camera || !this.muscleMeshes.length) return null;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return null;
+    this._pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+    this._pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    this._raycaster.setFromCamera(this._pointerNdc, this.camera);
+    const hits = this._raycaster.intersectObjects(this.muscleMeshes, false);
+    for (const h of hits) {
+      if (h.object?.visible && h.object?.userData?.muscleId) {
+        return h.object.userData.muscleId;
+      }
+    }
+    return null;
+  }
+
+  _bindRankPointerEvents() {
+    if (this._onPointerDown || !this.renderer?.domElement) return;
+    const dom = this.renderer.domElement;
+
+    this._onPointerDown = (e) => {
+      this._pointerDownPos.x = e.clientX;
+      this._pointerDownPos.y = e.clientY;
+    };
+
+    this._onPointerUp = (e) => {
+      if (!this.rankMode) return;
+      const dx = e.clientX - this._pointerDownPos.x;
+      const dy = e.clientY - this._pointerDownPos.y;
+      if (dx * dx + dy * dy > 49) return; // Ignore orbit drags (>7px)
+      const hitId = this._pickMuscleAtClientPoint(e.clientX, e.clientY);
+      if (hitId) {
+        this.selectedRankMuscleId = hitId;
+        this._updateMuscleMaterials(0.5);
+        this.onRankMuscleSelect?.(hitId);
+      }
+    };
+
+    this._onPointerMove = (e) => {
+      if (!this.rankMode) return;
+      const hitId = this._pickMuscleAtClientPoint(e.clientX, e.clientY);
+      dom.style.cursor = hitId ? 'pointer' : 'grab';
+    };
+
+    dom.addEventListener('pointerdown', this._onPointerDown);
+    dom.addEventListener('pointerup', this._onPointerUp);
+    dom.addEventListener('pointermove', this._onPointerMove);
+  }
+
   resize() {
     if (this.isDestroyed || !this.container) return;
     const width = this.container.clientWidth;
@@ -2621,6 +2728,11 @@ export class AnatomicalViewer {
     });
 
     if (this.renderer) {
+      if (this.renderer.domElement && this._onPointerDown) {
+        this.renderer.domElement.removeEventListener('pointerdown', this._onPointerDown);
+        this.renderer.domElement.removeEventListener('pointerup', this._onPointerUp);
+        this.renderer.domElement.removeEventListener('pointermove', this._onPointerMove);
+      }
       this.renderer.dispose();
       if (this.renderer.domElement && this.renderer.domElement.parentNode === this.container) {
         this.container.removeChild(this.renderer.domElement);
@@ -2639,6 +2751,13 @@ export class AnatomicalViewer {
    * For unilateral left-side demos, restricts highlights strictly to 'left' & 'center'.
    */
   _updateMuscleVisibility() {
+    if (this.rankMode) {
+      for (let i = 0; i < this.muscleMeshes.length; i++) {
+        this.muscleMeshes[i].visible = true;
+      }
+      return;
+    }
+
     const isUnilateralLeft = UNILATERAL_LEFT_ANIMS.has(this.currentAnimId);
 
     for (let i = 0; i < this.muscleMeshes.length; i++) {
@@ -2864,6 +2983,31 @@ export class AnatomicalViewer {
    * without blowing out into flat neon orange under ACES tone mapping.
    */
   _updateMuscleMaterials(effort) {
+    if (this.rankMode && this.rankMap) {
+      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.4);
+      for (let i = 0; i < ALL_MUSCLE_IDS.length; i++) {
+        const id = ALL_MUSCLE_IDS[i];
+        const mat = this.muscleMaterials[id];
+        const info = this.rankMap[id];
+        const tier = info?.tier;
+        const isSelected = id === this.selectedRankMuscleId;
+
+        if (tier) {
+          mat.color.setHex(tier.threeHex);
+          mat.emissive.setHex(isSelected ? tier.threeHex : tier.emissiveHex);
+          mat.emissiveIntensity = isSelected
+            ? 0.45 + 0.40 * pulse
+            : tier.level === 0
+            ? 0.05
+            : 0.24;
+          mat.roughness = isSelected ? Math.max(0.16, tier.roughness - 0.08) : tier.roughness;
+          mat.metalness = tier.metalness ?? 0.35;
+          mat.bumpScale = isSelected ? 0.024 : 0.017;
+        }
+      }
+      return;
+    }
+
     const p = THEME_PALETTES[this.theme];
     const clamped = Math.max(0, Math.min(1, Number.isFinite(effort) ? effort : 0.5));
     const primaryEmissive = 0.28 + 0.52 * clamped;

@@ -21,8 +21,8 @@
     }
   </script>
 
-  <link rel="stylesheet" href="./src/styles/theme.css?v=13" />
-  <link rel="stylesheet" href="./src/styles/app.css?v=13" />
+  <link rel="stylesheet" href="./src/styles/theme.css?v=15" />
+  <link rel="stylesheet" href="./src/styles/app.css?v=15" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -39,6 +39,9 @@
           </div>
 
           <div class="header-actions">
+            <button id="btn-open-ranks" class="cloud-pill-btn rank-nav-btn" title="מפת חוזק ודירוג שרירים ב-3D" aria-label="דירוג שרירים תלת מימד">
+              <span>🏆 דירוג</span>
+            </button>
             <button id="btn-toggle-weekly" class="cloud-pill-btn weekly-toggle-btn" title="תצוגת כל הימים אחד ליד השני" aria-pressed="false" aria-label="מבט שבועי">
               <span>📅 מבט שבועי</span>
             </button>
@@ -317,6 +320,65 @@
       </footer>
     </div>
 
+    <!-- ==================== 3D MUSCLE STRENGTH RANK EXPLORER VIEW ==================== -->
+    <div id="view-ranks" class="view view-ranks" aria-hidden="true">
+      <header class="active-topbar ranks-topbar">
+        <button id="btn-exit-ranks" class="icon-btn" type="button" aria-label="חזרה לתכנית">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+        </button>
+
+        <div class="ranks-header-center">
+          <h2 class="ranks-header-title">🏆 דירוג חוזק שרירים (3D)</h2>
+          <div class="ranks-header-sub" id="rank-overall-sub">לפי תקני כוח קליסטניקס ומשקל גוף · לחץ על כל שריר</div>
+        </div>
+
+        <div class="active-topbar-right">
+          <div class="rank-overall-pill" id="rank-overall-pill">🥉 ארד</div>
+          <button id="btn-ranks-theme" class="icon-btn icon-btn-sm" type="button" title="בהיר/כהה" aria-label="החלף מצב תצוגה">
+            <span id="ranks-theme-icon">☀️</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="ranks-body">
+        <!-- Tier Color Legend -->
+        <div class="ranks-legend-bar" id="ranks-legend-bar" aria-label="מקרא דרגות"></div>
+
+        <div class="ranks-main-grid">
+          <!-- Interactive 3D Human Body Canvas -->
+          <section class="stage-card ranks-stage-card">
+            <div id="rank-three-container" class="three-stage-container"></div>
+
+            <div class="stage-overlay-top">
+              <span class="stage-pill rank-hint-pill">👆 לחץ על כל שריר בגוף לפירוט</span>
+              <span class="stage-pill rank-side-pill" id="rank-side-pill">תצוגת חזית</span>
+            </div>
+
+            <div class="stage-overlay-bottom">
+              <div class="stage-controls-group">
+                <button id="btn-rank-flip" class="stage-micro-btn rank-flip-btn" type="button" title="סובב בין חזית לגב">
+                  <span>🔄 סובב לגב</span>
+                </button>
+                <button id="btn-rank-reset-cam" class="stage-micro-btn" type="button" title="איפוס זווית 360°">
+                  <span>360°</span>
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <!-- Selected Muscle Detail + Quick Selector Grid -->
+          <section class="ranks-side-panel">
+            <div class="rank-detail-card" id="rank-detail-card"></div>
+
+            <div class="ranks-picker-section">
+              <div class="ranks-picker-title">כל קבוצות השרירים (לחץ לבחירה וסיבוב הגוף):</div>
+              <div class="ranks-muscle-grid" id="ranks-muscle-grid"></div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
     <!-- ==================== MODAL: WORKOUT SUMMARY & GEMINI LOG ==================== -->
     <div id="modal-summary" class="modal-backdrop is-hidden" role="dialog" aria-modal="true" aria-labelledby="summary-title">
       <div class="modal-card">
@@ -433,6 +495,6 @@
     <div id="toast" class="toast is-hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="./src/app.js?v=14"></script>
+  <script type="module" src="./src/app.js?v=15"></script>
 </body>
 </html>
