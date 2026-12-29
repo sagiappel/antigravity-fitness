@@ -68,12 +68,13 @@ export const DAY_MODES = [
   },
 ];
 
-// Reusable 3-exercise x 3-round core circuits
+// Reusable 3-exercise x 3-round core circuits (Home = mat | Park = Pull-up Bar & Dip Bars, max 1 plank!)
 function makeCoreCircuit(prefix, variant) {
   const reverseCrunch = {
     id: `${prefix}_core_1`,
     nameHe: 'כפיפת בטן הפוכה מבוקרת',
     nameEn: 'Controlled Reverse Crunch',
+    locations: ['home'],
     tier: 3,
     circuitGroup: 'core',
     circuitPos: 1,
@@ -84,7 +85,7 @@ function makeCoreCircuit(prefix, variant) {
     restSec: 15,
     isIsometric: false,
     holdSec: 0,
-    weightNote: 'סבב בטן 1/3 · שכיבה על מזרן',
+    weightNote: 'בבית · סבב בטן 1/3 · שכיבה על מזרן',
     tempo: { down: 3, hold: 1, up: 1, label: '3-1-1' },
     unilateral: false,
     extraLeftSet: false,
@@ -101,8 +102,9 @@ function makeCoreCircuit(prefix, variant) {
 
   const vUps = {
     id: `${prefix}_core_1`,
-    nameHe: 'V-Ups מבוקרים (או ברכיים במקבילים)',
-    nameEn: 'Controlled V-Ups / Dip-Bar Knee Raises',
+    nameHe: 'V-Ups מבוקרים (על מזרן)',
+    nameEn: 'Controlled Tuck V-Ups',
+    locations: ['home'],
     tier: 3,
     circuitGroup: 'core',
     circuitPos: 1,
@@ -113,11 +115,7 @@ function makeCoreCircuit(prefix, variant) {
     restSec: 15,
     isIsometric: false,
     holdSec: 0,
-    weightNote: 'סבב בטן 1/3 · שליטה מלאה',
-    locationOverrides: {
-      park: { weightNote: 'סבב בטן 1/3 · בגינה אפשר Dip-Bar Knee Raises' },
-      home: { weightNote: 'סבב בטן 1/3 · מזרן בבית (Tuck V-Ups)' },
-    },
+    weightNote: 'בבית · סבב בטן 1/3 · מזרן (Tuck V-Ups)',
     tempo: { down: 2, hold: 1, up: 1, label: '2-1-1' },
     unilateral: false,
     extraLeftSet: false,
@@ -125,17 +123,18 @@ function makeCoreCircuit(prefix, variant) {
     secondaryMuscles: ['obliques'],
     cues: ['עלייה סימטרית ומבוקרת', 'ברכיים מעט כפופות לשמירת גב', 'ירידה איטית בלי נפילה'],
     safetyNote: 'לשמור על בטן אסופה וללא זריקת רגליים; אם יש עומס בגב תחתון — לכופף ברכיים יותר.',
-    progression: '3×12 מבוקר → יישור רגליים מלא / הרמת רגליים תלויות',
+    progression: '3×12 מבוקר → יישור רגליים מלא',
     animId: 'v_up_controlled',
     videoQuery: 'Controlled tuck v ups proper form abs',
     flags: { standing: false, shoulderHeavy: false, rowHeavy: false, isDeadHang: false, isLegHeavy: false },
     baseline: '3×12 בסבב',
   };
 
-  const sidePlank = (pos, rest) => ({
+  const sidePlankHome = (pos, rest) => ({
     id: `${prefix}_core_${pos}`,
     nameHe: 'פלאנק צדי לייצוב ואלכסונים',
     nameEn: 'Side Plank',
+    locations: ['home'],
     tier: 3,
     circuitGroup: 'core',
     circuitPos: pos,
@@ -146,7 +145,7 @@ function makeCoreCircuit(prefix, variant) {
     restSec: rest,
     isIsometric: true,
     holdSec: 45,
-    weightNote: `סבב בטן ${pos}/3 · מרפק מתחת לכתף`,
+    weightNote: `בבית · סבב בטן ${pos}/3 · מרפק מתחת לכתף`,
     tempo: { down: 0, hold: 45, up: 0, label: 'איזומטרי' },
     unilateral: true,
     extraLeftSet: false,
@@ -165,6 +164,7 @@ function makeCoreCircuit(prefix, variant) {
     id: `${prefix}_core_${pos}`,
     nameHe: 'הולו בודי (Hollow Body Hold)',
     nameEn: 'Hollow Body Hold',
+    locations: ['home'],
     tier: 3,
     circuitGroup: 'core',
     circuitPos: pos,
@@ -175,7 +175,7 @@ function makeCoreCircuit(prefix, variant) {
     restSec: rest,
     isIsometric: true,
     holdSec: 45,
-    weightNote: `סבב בטן ${pos}/3 · ${rest >= 45 ? '45 שנ׳ מנוחה בין סבבים' : 'שכיבה על הגב'}`,
+    weightNote: `בבית · סבב בטן ${pos}/3 · ${rest >= 45 ? '45 שנ׳ מנוחה בין סבבים' : 'שכיבה על הגב'}`,
     tempo: { down: 0, hold: 45, up: 0, label: 'איזומטרי' },
     unilateral: false,
     extraLeftSet: false,
@@ -194,6 +194,7 @@ function makeCoreCircuit(prefix, variant) {
     id: `${prefix}_core_${pos}`,
     nameHe: 'בירד-דוג עם עצירה (שריון גב)',
     nameEn: 'Paused Bird-Dog (5s)',
+    locations: ['home'],
     tier: 3,
     circuitGroup: 'core',
     circuitPos: pos,
@@ -204,7 +205,7 @@ function makeCoreCircuit(prefix, variant) {
     restSec: rest,
     isIsometric: false,
     holdSec: 0,
-    weightNote: `סבב בטן ${pos}/3 · 45 שנ׳ מנוחה בין סבבים`,
+    weightNote: `בבית · סבב בטן ${pos}/3 · 45 שנ׳ מנוחה בין סבבים`,
     tempo: { down: 2, hold: 5, up: 1, label: '2-5-1' },
     unilateral: true,
     extraLeftSet: false,
@@ -219,10 +220,144 @@ function makeCoreCircuit(prefix, variant) {
     baseline: '2×6/6 (23/12/26) → 3 סבבים',
   });
 
-  if (variant === 'push') return [reverseCrunch, sidePlank(2, 15), hollowBody(3, 45)];
-  if (variant === 'pull') return [vUps, sidePlank(2, 15), birdDog(3, 45)];
-  if (variant === 'legs') return [reverseCrunch, hollowBody(2, 15), birdDog(3, 45)];
-  return [vUps, sidePlank(2, 15), hollowBody(3, 45)];
+  // ---- PARK BAR & DIP-BAR CORE CIRCUIT (Zero lying on grass, max 1 plank!) ----
+  const dipBarKneeRaise = (pos, rest) => ({
+    id: `${prefix}_park_core_${pos}`,
+    nameHe: 'הרמת ברכיים על מקבילים (גלגול אגן)',
+    nameEn: 'Dip-Bar Knee Raises (PPT)',
+    locations: ['park'],
+    tier: 3,
+    circuitGroup: 'core',
+    circuitPos: pos,
+    anchorNum: null,
+    sets: 3,
+    reps: '10–12',
+    targetLogValue: '12',
+    restSec: rest,
+    isIsometric: false,
+    holdSec: 0,
+    weightNote: `בגינה · מקבילים · סבב בטן ${pos}/3 (שומר על האחיזה!)`,
+    tempo: { down: 3, hold: 1, up: 1, label: '3-1-1' },
+    unilateral: false,
+    extraLeftSet: false,
+    primaryMuscles: ['abs'],
+    secondaryMuscles: ['obliques'],
+    cues: ['כתפיים דחוסות מטה וידיים ישרות', 'גלגול אגן למעלה מעבר ל-90° (לא רק כופפי ירך)', 'ירידה איטית בלי נדנוד'],
+    safetyNote: 'עבודה על המקבילים בלי לשכב על הרצפה ובלי לשחוק אחיזה; לעצור את הירידה לפני שהגב התחתון מתקשת.',
+    progression: '3×12 ברכיים כפופות → רגל אחת ישרה → Leg Raises מלאים על מקבילים',
+    animId: 'dip_bar_knee_raise',
+    videoQuery: 'Parallel bar knee raises posterior pelvic tilt abs proper form',
+    flags: { standing: false, shoulderHeavy: false, rowHeavy: false, isDeadHang: false, isLegHeavy: false },
+    baseline: 'חדש בגינה · 3×10–12',
+  });
+
+  const hangingKneeRaise = (pos, rest) => ({
+    id: `${prefix}_park_core_${pos}`,
+    nameHe: 'הרמת ברכיים בתלייה מהמתח (מבוקר)',
+    nameEn: 'Hanging Knee Raises (Strict)',
+    locations: ['park'],
+    tier: 3,
+    circuitGroup: 'core',
+    circuitPos: pos,
+    anchorNum: null,
+    sets: 3,
+    reps: '10–12',
+    targetLogValue: '12',
+    restSec: rest,
+    isIsometric: false,
+    holdSec: 0,
+    weightNote: `בגינה · מוט מתח · סבב בטן ${pos}/3`,
+    tempo: { down: 3, hold: 1, up: 1, label: '3-1-1' },
+    unilateral: false,
+    extraLeftSet: false,
+    primaryMuscles: ['abs'],
+    secondaryMuscles: ['obliques', 'forearms'],
+    cues: ['כתפיים פעילות קלות (ללא נדנוד!)', 'גלגול אגן וברכיים גבוה לחזה', 'ירידה איטית ועצירה מוחלטת בתחתית'],
+    safetyNote: 'אסור להשתמש בתנופה — אם הגוף מתנדנד לעצור שנייה למטה; ללא סיבוב מותני עמוס.',
+    progression: '3×12 ברכיים לחזה → יישור רגליים ל-L-Raise → Toes-to-Bar מבוקר',
+    animId: 'hanging_knee_raise',
+    videoQuery: 'Strict hanging knee raises posterior pelvic tilt no swing',
+    flags: { standing: false, shoulderHeavy: false, rowHeavy: false, isDeadHang: false, isLegHeavy: false },
+    baseline: 'חדש בגינה · 3×10–12',
+  });
+
+  const dipBarTuckHold = (pos, rest) => ({
+    id: `${prefix}_park_core_${pos}`,
+    nameHe: 'אחזקת L-Tuck על מקבילים (דחיסת ליבה)',
+    nameEn: 'Dip-Bar Tuck L-Sit Hold',
+    locations: ['park'],
+    tier: 3,
+    circuitGroup: 'core',
+    circuitPos: pos,
+    anchorNum: null,
+    sets: 3,
+    reps: '20–30 שנ׳',
+    targetLogValue: '30',
+    restSec: rest,
+    isIsometric: true,
+    holdSec: 30,
+    weightNote: `בגינה · מקבילים · סבב בטן ${pos}/3`,
+    tempo: { down: 0, hold: 30, up: 0, label: 'איזומטרי' },
+    unilateral: false,
+    extraLeftSet: false,
+    primaryMuscles: ['abs'],
+    secondaryMuscles: ['quads', 'triceps'],
+    cues: ['דחיפת כתפיים חזקה מטה (צוואר ארוך)', 'ברכיים דחוסות גבוה לחזה', 'נשימות קצרות וליבה נעולה'],
+    safetyNote: 'מחליף Hollow Body בגינה בלי לשכב על הקרקע; בונה כוח דחיסת ליבה אדיר שמשרת גם את ה-Pike וההכנה לעמידת ידיים.',
+    progression: '3×20–30 שנ׳ Tuck → רגל אחת ישרה (15 שנ׳/צד) → L-Sit מלא',
+    animId: 'dip_bar_tuck_hold',
+    videoQuery: 'Parallel bar tuck L sit hold proper form depression',
+    flags: { standing: false, shoulderHeavy: false, rowHeavy: false, isDeadHang: false, isLegHeavy: false },
+    baseline: 'חדש בגינה · 3×20–30s',
+  });
+
+  const sidePlankPark = (pos, rest) => ({
+    id: `${prefix}_park_core_${pos}`,
+    nameHe: 'פלאנק צדי (על מוט נמוך/ספסל או דשא)',
+    nameEn: 'Elevated / Park Side Plank',
+    locations: ['park'],
+    tier: 3,
+    circuitGroup: 'core',
+    circuitPos: pos,
+    anchorNum: null,
+    sets: 3,
+    reps: '35–45 שנ׳/צד',
+    targetLogValue: '45',
+    restSec: rest,
+    isIsometric: true,
+    holdSec: 45,
+    weightNote: `בגינה · סבב בטן ${pos}/3 (הפלאנק היחיד · 45 שנ׳ מנוחה בין סבבים)`,
+    tempo: { down: 0, hold: 45, up: 0, label: 'איזומטרי' },
+    unilateral: true,
+    extraLeftSet: false,
+    primaryMuscles: ['obliques', 'abs'],
+    secondaryMuscles: ['lower_back'],
+    cues: ['יד/אמה על מוט נמוך או ספסל (אפשר גם על דשא)', 'אגן בקו גוף ישר וישבן נעול', 'שמאל ראשון · נשימה רציפה'],
+    safetyNote: 'שומר על ייצוב צד ומגן גב תחתון בלי לשכב על הקרקע (מוט נמוך/ספסל). עד 60 שנ׳ בטכניקה נקייה בלבד.',
+    progression: '3×45 שנ׳/צד → הורדת גובה למוט נמוך יותר / 60 שנ׳ נקי',
+    animId: 'side_plank',
+    videoQuery: 'Elevated side plank bench bar obliques proper form',
+    flags: { standing: false, plankLike: true, shoulderHeavy: false, rowHeavy: false, isDeadHang: false, isLegHeavy: false },
+    baseline: '3×45s/צד בסבב',
+  });
+
+  const homeCircuit =
+    variant === 'push'
+      ? [reverseCrunch, sidePlankHome(2, 15), hollowBody(3, 45)]
+      : variant === 'pull'
+      ? [vUps, sidePlankHome(2, 15), birdDog(3, 45)]
+      : variant === 'legs'
+      ? [reverseCrunch, hollowBody(2, 15), birdDog(3, 45)]
+      : [vUps, sidePlankHome(2, 15), hollowBody(3, 45)];
+
+  // On PULL day at the park, use Dip Bars for both 1 & 2 so grip recovers cleanly after Pull-ups/Rows;
+  // on PUSH / LEGS / FULL BODY at the park, mix Pull-up Bar + Dip Bars + 1 Side Plank!
+  const parkCircuit =
+    variant === 'pull'
+      ? [dipBarKneeRaise(1, 15), dipBarTuckHold(2, 15), sidePlankPark(3, 45)]
+      : [hangingKneeRaise(1, 15), dipBarTuckHold(2, 15), sidePlankPark(3, 45)];
+
+  return [...homeCircuit, ...parkCircuit];
 }
 
 function makeDeadHang(id) {
@@ -723,6 +858,33 @@ export const WORKOUT_DAYS = [
         baseline: '3×12 (22/12/26)',
       },
       {
+        id: 'prone_wy_pull',
+        nameHe: 'הרמות W-Y על הדשא/מזרן (מסובבי כתף לגלישה)',
+        nameEn: 'Prone W-Y Raises',
+        locations: ['park'],
+        tier: 2,
+        anchorNum: null,
+        sets: 2,
+        reps: '12–15',
+        targetLogValue: '15',
+        restSec: 45,
+        isIsometric: false,
+        holdSec: 0,
+        weightNote: 'בגינה · מפריד בין שתי החתירות ומאושש אחיזה',
+        tempo: { down: 2, hold: 2, up: 1, label: '2-2-1' },
+        unilateral: false,
+        extraLeftSet: false,
+        primaryMuscles: ['rear_delts', 'upper_back'],
+        secondaryMuscles: ['traps'],
+        cues: ['כפות ידיים גבוהות מהמרפקים', 'אגודלים לתקרה ומבט למזרן', 'עצירה 2 שנ׳ בכיווץ שכמות'],
+        safetyNote: 'עבודה מהשכמות ומסובבי הכתף בלבד — לא להקשית גב תחתון. יושב בכוונה בין החתירה הרחבה לצמודה כדי לרענן אחיזה.',
+        progression: '2×15 + עצירה 2 שנ׳ → עצירה 3 שנ׳ → מנוף T/Y',
+        animId: 'prone_wy',
+        videoQuery: 'Prone W Y raises external rotation shoulder health',
+        flags: { standing: false, shoulderHeavy: false, rowHeavy: false, isDeadHang: false, isLegHeavy: false },
+        baseline: 'חדש — תחזוקת כתפיים לגלישה',
+      },
+      {
         id: 'underhand_narrow_rows',
         nameHe: 'חתירה הפוכה באחיזה תחתית צמודה',
         nameEn: 'Underhand Close-Grip Inverted Rows',
@@ -842,33 +1004,6 @@ export const WORKOUT_DAYS = [
         videoQuery: 'Resistance band face pulls external rotation proper form',
         flags: { standing: true, seatableAlternative: 'בישיבה על כיסא/מזרן מול עוגן הגומייה', shoulderHeavy: false, rowHeavy: false, isDeadHang: false, isLegHeavy: false },
         baseline: 'חדש — עם גומיית הכושר הביתית',
-      },
-      {
-        id: 'prone_wy_pull',
-        nameHe: 'הרמות W-Y על הדשא/מזרן (מסובבי כתף לגלישה)',
-        nameEn: 'Prone W-Y Raises',
-        locations: ['park'],
-        tier: 2,
-        anchorNum: null,
-        sets: 2,
-        reps: '12–15',
-        targetLogValue: '15',
-        restSec: 45,
-        isIsometric: false,
-        holdSec: 0,
-        weightNote: 'בגינה · ללא ציוד (מסובבי כתף חיצוניים)',
-        tempo: { down: 2, hold: 2, up: 1, label: '2-2-1' },
-        unilateral: false,
-        extraLeftSet: false,
-        primaryMuscles: ['rear_delts', 'upper_back'],
-        secondaryMuscles: ['traps'],
-        cues: ['כפות ידיים גבוהות מהמרפקים', 'אגודלים לתקרה ומבט למזרן', 'עצירה 2 שנ׳ בכיווץ שכמות'],
-        safetyNote: 'עבודה מהשכמות ומסובבי הכתף בלבד — לא להקשית גב תחתון.',
-        progression: '2×15 + עצירה 2 שנ׳ → עצירה 3 שנ׳ → מנוף T/Y',
-        animId: 'prone_wy',
-        videoQuery: 'Prone W Y raises external rotation shoulder health',
-        flags: { standing: false, shoulderHeavy: false, rowHeavy: false, isDeadHang: false, isLegHeavy: false },
-        baseline: 'חדש — תחזוקת כתפיים לגלישה',
       },
       ...makeCoreCircuit('pull', 'pull'),
       makeDeadHang('pull_dead_hang'),

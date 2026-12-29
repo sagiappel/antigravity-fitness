@@ -6,9 +6,9 @@ import {
   WORKOUT_DAYS,
   getAdjustedDayExercises,
   getDayWarmup,
-} from './data/workouts.js?v=10';
+} from './data/workouts.js?v=11';
 import { renderMuscleThumbnailSVG } from './components/MuscleMiniMap.js';
-import { AnatomicalViewer } from './three/AnatomicalScene.js?v=10';
+import { AnatomicalViewer } from './three/AnatomicalScene.js?v=11';
 import { soundEngine } from './utils/audio.js';
 import {
   addCloudWaterSip,

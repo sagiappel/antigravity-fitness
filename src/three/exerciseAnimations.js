@@ -2707,4 +2707,131 @@ export const EXERCISE_ANIMATIONS = {
       setHand(rig, 'both', 'grip');
     },
   },
+
+  /* =========================================================================
+     36. DIP-BAR KNEE RAISES (Strict locked-arm support on parallel bars,
+         strong scapular depression, true posterior pelvic tilt knee tuck
+         past 90° with zero torso swing!)
+     ========================================================================= */
+  dip_bar_knee_raise: {
+    order: 'up-first',
+    camera: { pos: [2.22, 1.58, 1.96], target: [0.0, 1.40, 0.06] },
+    animate(rig, props, t, phaseInfo) {
+      const p = phaseInfo.progress; // 0 = straight controlled hang on dip bars, 1 = high PPT knee tuck
+      props.dipBars.visible = true;
+
+      const barY = RIG_DIMS.DIP_BAR_Y;
+      const barX = RIG_DIMS.DIP_BAR_X;
+
+      // Strong continuous scapular depression (tall chest, long neck, zero shrug!)
+      setScapula(rig, 0, -0.026, -0.008);
+
+      rig.pelvis.position.set(0, lerp(1.34, 1.36, p), lerp(-0.02, -0.06, p));
+      // True posterior pelvic tilt + lumbar flexion at top of knee raise
+      rig.pelvis.rotation.set(lerp(-0.02, -0.28, p), 0, 0);
+      rig.spineLower.rotation.set(lerp(0.02, 0.26, p), 0, 0);
+      rig.spineUpper.rotation.set(0.04, 0, 0);
+      rig.neck.rotation.set(0.02, 0, 0);
+
+      // Smooth controlled knee curl past 90° (zero momentum kick!)
+      rig.leftHip.rotation.set(lerp(-0.06, -1.96, p), 0, 0.02);
+      rig.rightHip.rotation.set(lerp(-0.06, -1.96, p), 0, -0.02);
+      rig.leftKnee.rotation.set(lerp(0.16, 1.98, p), 0, 0);
+      rig.rightKnee.rotation.set(lerp(0.16, 1.98, p), 0, 0);
+      rig.leftFoot.rotation.set(0.42, 0, 0);
+      rig.rightFoot.rotation.set(0.42, 0, 0);
+
+      // Locked vertical arms gripping parallel bars
+      _tL.set(barX, barY + 0.035, 0.02);
+      _tR.set(-barX, barY + 0.035, 0.02);
+      _pL.set(barX + 0.08, barY + 0.30, -0.35);
+      _pR.set(-barX - 0.08, barY + 0.30, -0.35);
+
+      solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      setHand(rig, 'both', 'grip');
+    },
+  },
+
+  /* =========================================================================
+     37. DIP-BAR TUCK L-SIT HOLD (Isometric! Locked vertical arms on parallel
+         bars, strong scapular depression, knees compressed tightly to chest!)
+     ========================================================================= */
+  dip_bar_tuck_hold: {
+    order: 'iso',
+    camera: { pos: [2.22, 1.58, 1.96], target: [0.0, 1.40, 0.08] },
+    animate(rig, props, t, phaseInfo) {
+      props.dipBars.visible = true;
+      const breath = Math.sin(phaseInfo.elapsed * 2.2) * 0.012;
+
+      const barY = RIG_DIMS.DIP_BAR_Y;
+      const barX = RIG_DIMS.DIP_BAR_X;
+
+      setScapula(rig, 0, -0.028, -0.008);
+
+      rig.pelvis.position.set(0, 1.35 + breath * 0.4, -0.05);
+      rig.pelvis.rotation.set(-0.24, 0, 0);
+      rig.spineLower.rotation.set(0.22 + breath, 0, 0);
+      rig.spineUpper.rotation.set(0.05, 0, 0);
+      rig.neck.rotation.set(0.02, 0, 0);
+
+      // Rock-solid high tuck compression with pointed toes
+      rig.leftHip.rotation.set(-1.88 + breath * 0.8, 0, 0.02);
+      rig.rightHip.rotation.set(-1.88 + breath * 0.8, 0, -0.02);
+      rig.leftKnee.rotation.set(1.90, 0, 0);
+      rig.rightKnee.rotation.set(1.90, 0, 0);
+      rig.leftFoot.rotation.set(0.48, 0, 0);
+      rig.rightFoot.rotation.set(0.48, 0, 0);
+
+      _tL.set(barX, barY + 0.035, 0.02);
+      _tR.set(-barX, barY + 0.035, 0.02);
+      _pL.set(barX + 0.08, barY + 0.30, -0.35);
+      _pR.set(-barX - 0.08, barY + 0.30, -0.35);
+
+      solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      setHand(rig, 'both', 'grip');
+    },
+  },
+
+  /* =========================================================================
+     38. STRICT HANGING KNEE RAISES (Active pull-up bar hang, zero pendulum
+         swing, posterior pelvic tilt knee tuck high to chest!)
+     ========================================================================= */
+  hanging_knee_raise: {
+    order: 'up-first',
+    camera: { pos: [1.94, 1.56, 1.98], target: [0.0, 1.34, 0.06] },
+    animate(rig, props, t, phaseInfo) {
+      const p = phaseInfo.progress; // 0 = active hollow hang, 1 = high PPT knee tuck
+      props.pullupBar.visible = true;
+
+      const barY = RIG_DIMS.BAR_HIGH_Y;
+
+      // Active hanging shoulders (engaged depression, zero passive sag or swing!)
+      setScapula(rig, 0, -0.010, -0.008);
+
+      rig.pelvis.position.set(0, lerp(1.17, 1.20, p), lerp(-0.04, -0.09, p));
+      rig.pelvis.rotation.set(lerp(-0.04, -0.34, p), 0, 0);
+      rig.spineLower.rotation.set(lerp(0.03, 0.28, p), 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.02, 0.08, p), 0, 0);
+      rig.neck.rotation.set(0.04, 0, 0);
+
+      // Strict high knee tuck (zero forward/back pendulum!)
+      rig.leftHip.rotation.set(lerp(-0.08, -1.94, p), 0, 0.03);
+      rig.rightHip.rotation.set(lerp(-0.08, -1.94, p), 0, -0.03);
+      rig.leftKnee.rotation.set(lerp(0.14, 1.94, p), 0, 0);
+      rig.rightKnee.rotation.set(lerp(0.14, 1.94, p), 0, 0);
+      rig.leftFoot.rotation.set(0.42, 0, 0);
+      rig.rightFoot.rotation.set(0.42, 0, 0);
+
+      const gripX = 0.22;
+      _tL.set(gripX, barY - 0.048, 0);
+      _tR.set(-gripX, barY - 0.048, 0);
+      _pL.set(gripX + 0.10, 1.78, 0.26);
+      _pR.set(-gripX - 0.10, 1.78, 0.26);
+      solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      setHand(rig, 'both', 'grip');
+    },
+  },
 };
