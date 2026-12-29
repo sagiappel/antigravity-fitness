@@ -955,11 +955,12 @@ function startRestTimer(seconds) {
     }
     if (appState.timer.remainingSec <= 0) {
       soundEngine.complete();
+      if (navigator.vibrate) navigator.vibrate([140, 80, 140]);
       stopTimer();
       const ex = getCurrentExercise();
       if (ex) resetTimerDisplayForExercise(ex);
       updatePrimaryCtaLabel();
-      showToast('⏱ המנוחה הסתיימה — קדימה לסט הבא!');
+      showToast('⏱ המנוחה הסתיימה — קדימה לסט הבא!', { prominent: true, duration: 4200 });
       return;
     }
     setTimerVisual(appState.timer.remainingSec, appState.timer.totalSec, 'מנוחה', false);
@@ -999,8 +1000,12 @@ function startIsometricHoldFlow(holdSeconds) {
       }
       if (appState.timer.remainingSec <= 0) {
         soundEngine.complete();
+        if (navigator.vibrate) navigator.vibrate([140, 80, 140]);
         appState.currentRepInput = holdSeconds;
         finishCurrentSetAndAdvance();
+        if ($('modal-summary')?.classList.contains('is-hidden')) {
+          showToast('🔥 ההחזקה הסתיימה — מעולה!', { prominent: true, duration: 4000 });
+        }
         return;
       }
       setTimerVisual(appState.timer.remainingSec, appState.timer.totalSec, 'החזק!', true);
@@ -1242,16 +1247,29 @@ function downloadTextFile(filename, content, mimeType = 'text/markdown;charset=u
 }
 
 let toastTimer = null;
-function showToast(msg) {
+function showToast(msg, { prominent = false, duration = 2500 } = {}) {
   const el = $('toast');
   el.textContent = msg;
-  el.classList.remove('is-hidden');
+  el.classList.remove('is-hidden', 'toast-timer-done');
+  if (prominent) {
+    // Trigger reflow so pop + pulse animations replay cleanly
+    void el.offsetWidth;
+    el.classList.add('toast-timer-done');
+  }
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('is-hidden'), 2500);
+  toastTimer = setTimeout(() => {
+    el.classList.add('is-hidden');
+    el.classList.remove('toast-timer-done');
+  }, duration);
 }
 
 /* ==================== EVENT LISTENERS ==================== */
 function bindEvents() {
+  $('toast')?.addEventListener('click', () => {
+    clearTimeout(toastTimer);
+    $('toast')?.classList.add('is-hidden');
+    $('toast')?.classList.remove('toast-timer-done');
+  });
   $('btn-toggle-weekly').addEventListener('click', () => {
     soundEngine.tap();
     appState.viewMode = appState.viewMode === 'weekly' ? 'day' : 'weekly';
