@@ -51,6 +51,24 @@ let isApplyingRemote = false;
 let lastSyncError = null;
 let lastSyncedAt = null;
 const recentlyDeletedIds = new Set();
+const SYNCED_IDS_KEY = 'antigravity_synced_workout_ids_v1';
+
+function loadSyncedWorkoutIds() {
+  try {
+    const raw = localStorage.getItem(SYNCED_IDS_KEY);
+    return new Set(Array.isArray(JSON.parse(raw)) ? JSON.parse(raw) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function saveSyncedWorkoutIds(idSet) {
+  try {
+    localStorage.setItem(SYNCED_IDS_KEY, JSON.stringify(Array.from(idSet).slice(-200)));
+  } catch {
+    // ignore quota errors
+  }
+}
 
 function stripUndefined(obj) {
   if (obj === null || typeof obj !== 'object') return obj;
@@ -186,16 +204,21 @@ export function mergeFitnessStates(local, remote) {
     }
   }
 
-  // Active in-progress session: if remote explicitly cleared/updated more recently, respect newer timestamp;
-  // otherwise keep whichever session has more completed sets!
-  if (remoteIsNewer) {
-    merged.activeSession = remote.activeSession ?? null;
-  } else if (remote.activeSession && !local.activeSession) {
-    merged.activeSession = structuredClone(remote.activeSession);
-  } else if (remote.activeSession && local.activeSession) {
+  // Active in-progress session: STRICTLY trust the newer device's state (including explicit null!).
+  // NEVER resurrect a cleared session after a workout was finished or discarded!
+  if (remoteTs > localTs) {
+    merged.activeSession = remote.activeSession ? structuredClone(remote.activeSession) : null;
+  } else if (localTs > remoteTs) {
+    merged.activeSession = local.activeSession ? structuredClone(local.activeSession) : null;
+  } else {
     const lSets = countSessionSets(local.activeSession);
     const rSets = countSessionSets(remote.activeSession);
-    if (rSets > lSets) merged.activeSession = structuredClone(remote.activeSession);
+    merged.activeSession =
+      rSets > lSets
+        ? structuredClone(remote.activeSession)
+        : local.activeSession
+        ? structuredClone(local.activeSession)
+        : null;
   }
 
   merged.updatedAt = Math.max(localTs, remoteTs, Date.now());
@@ -403,7 +426,7 @@ export async function forceTwoWaySync() {
   return true;
 }
 
-export function pushStateToCloud(localState, immediate = false) {
+export function pushStateToCloud(localState, immediate = false, { clearSession = false } = {}) {
   if (!currentUser || isApplyingRemote) return;
   clearTimeout(statePushTimer);
   const run = async () => {
@@ -415,9 +438,12 @@ export function pushStateToCloud(localState, immediate = false) {
       await runTransaction(db, async (tx) => {
         const snap = await tx.get(ref);
         const remote = snap.exists() ? snap.data() : null;
-        localState.updatedAt = Date.now();
+        const remoteTs = Number(remote?.updatedAt) || 0;
+        const nextTs = Math.max(Date.now(), remoteTs + 1);
+        localState.updatedAt = nextTs;
         const safeMerged = remote ? mergeFitnessStates(localState, remote) : localState;
-        safeMerged.updatedAt = Date.now();
+        if (clearSession) safeMerged.activeSession = null;
+        safeMerged.updatedAt = nextTs;
         tx.set(ref, sanitizeStateForFirestore(safeMerged), { merge: true });
       });
       notifyStatus('synced');
@@ -440,6 +466,9 @@ export async function pushWorkoutToCloud(workoutEntry, fallbackIdx = 0) {
     const clean = sanitizeWorkoutForFirestore(workoutEntry, fallbackIdx);
     const ref = doc(db, 'users', currentUser.uid, 'workouts', clean.id);
     await setDoc(ref, clean);
+    const known = loadSyncedWorkoutIds();
+    known.add(clean.id);
+    saveSyncedWorkoutIds(known);
     notifyStatus('synced');
   } catch (err) {
     console.error('[FirebaseSync] workout push failed:', err);
@@ -449,11 +478,15 @@ export async function pushWorkoutToCloud(workoutEntry, fallbackIdx = 0) {
 
 export async function deleteWorkoutFromCloud(entryId) {
   if (!entryId) return;
-  recentlyDeletedIds.add(String(entryId));
+  const idStr = String(entryId);
+  recentlyDeletedIds.add(idStr);
+  const known = loadSyncedWorkoutIds();
+  known.add(idStr);
+  saveSyncedWorkoutIds(known);
   if (!currentUser) return;
   notifyStatus('syncing');
   try {
-    const ref = doc(db, 'users', currentUser.uid, 'workouts', String(entryId));
+    const ref = doc(db, 'users', currentUser.uid, 'workouts', idStr);
     await deleteDoc(ref);
     notifyStatus('synced');
   } catch (err) {
@@ -463,15 +496,19 @@ export async function deleteWorkoutFromCloud(entryId) {
 }
 
 /**
- * Union-merge local & remote workouts: uploads any local-only workouts to Firestore
- * and merges all remote workouts into the combined newest-first list!
+ * Union-merge local & remote workouts:
+ * - Uploads genuinely new local-only offline workouts to Firestore.
+ * - NEVER resurrects a workout that was previously synced and then deleted on another device!
  */
 async function mergeAndSyncWorkouts(localHistory = [], remoteWorkouts = []) {
+  const knownSyncedIds = loadSyncedWorkoutIds();
   const byId = new Map();
 
   for (const rw of remoteWorkouts) {
     if (!rw || !rw.id || recentlyDeletedIds.has(String(rw.id))) continue;
-    byId.set(String(rw.id), rw);
+    const idStr = String(rw.id);
+    byId.set(idStr, rw);
+    knownSyncedIds.add(idStr);
   }
 
   const missingInCloud = [];
@@ -480,16 +517,21 @@ async function mergeAndSyncWorkouts(localHistory = [], remoteWorkouts = []) {
     const id = ensureWorkoutId(lw, idx);
     if (recentlyDeletedIds.has(id)) return;
     if (!byId.has(id)) {
+      // If this workout was already synced before and is now gone from Firestore, it was DELETED — don't resurrect it!
+      if (knownSyncedIds.has(id)) return;
       const clean = sanitizeWorkoutForFirestore({ ...lw, id }, idx);
       byId.set(id, clean);
       missingInCloud.push(clean);
     }
   });
 
-  // Upload any local-only workouts automatically (e.g. done offline on phone!)
+  // Upload any genuinely new offline workouts automatically
   for (const w of missingInCloud) {
     await pushWorkoutToCloud(w);
+    knownSyncedIds.add(w.id);
   }
+
+  saveSyncedWorkoutIds(knownSyncedIds);
 
   return Array.from(byId.values())
     .sort((a, b) => String(b.isoTimestamp || '').localeCompare(String(a.isoTimestamp || '')))

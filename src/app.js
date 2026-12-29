@@ -21,7 +21,7 @@ import {
   pushWorkoutToCloud,
   signInWithGoogle,
   signOutCloud,
-} from './utils/firebaseSync.js?v=8';
+} from './utils/firebaseSync.js?v=14';
 import {
   buildFullExportReport,
   clearActiveSession,
@@ -128,6 +128,7 @@ function setupCloudSync() {
       if (sIcon) sIcon.textContent = appState.persisted.soundEnabled ? '🔊' : '🔇';
       renderDayModes();
       updateHydrationDisplays();
+      autoClearCompletedZombieSession();
       if ($('view-overview').classList.contains('is-active')) {
         renderOverview();
       }
@@ -135,14 +136,41 @@ function setupCloudSync() {
     onMergedWorkouts: (mergedHistory) => {
       if (Array.isArray(mergedHistory)) {
         appState.persisted.history = mergedHistory;
-        saveState(appState.persisted);
+        saveState(appState.persisted, false);
+        autoClearCompletedZombieSession();
+        if (!$('modal-history').classList.contains('is-hidden')) {
+          openHistoryModal();
+        }
       }
     },
   });
 }
 
-function syncStateNow(immediate = false) {
-  pushStateToCloud(appState.persisted, immediate);
+/**
+ * Auto-clears any stale activeSession left over from an already-completed workout
+ * (e.g. if a completed workout for the same dayId was recorded at/after activeSession.updatedAt).
+ */
+function autoClearCompletedZombieSession() {
+  const sess = appState.persisted.activeSession;
+  if (!sess || !sess.dayId || !sess.updatedAt) return;
+  const sessMs = Date.parse(sess.updatedAt);
+  if (!Number.isFinite(sessMs)) return;
+
+  const alreadyFinished = (appState.persisted.history || []).some((h) => {
+    if (!h || h.dayId !== sess.dayId || !h.isoTimestamp) return false;
+    const hMs = Date.parse(h.isoTimestamp);
+    return Number.isFinite(hMs) && hMs >= sessMs - 2000;
+  });
+
+  if (alreadyFinished) {
+    clearActiveSession(appState.persisted);
+    syncStateNow(true, { clearSession: true });
+    renderResumeBanner();
+  }
+}
+
+function syncStateNow(immediate = false, opts = {}) {
+  pushStateToCloud(appState.persisted, immediate, opts);
 }
 
 function applyTheme(theme, shouldSync = true) {
@@ -625,7 +653,7 @@ function discardCurrentActiveWorkout() {
   stopTimer();
   appState.setLogs = {};
   clearActiveSession(appState.persisted);
-  syncStateNow(true);
+  syncStateNow(true, { clearSession: true });
   $('modal-exit-workout').classList.add('is-hidden');
   exitActiveWorkout(false);
   showToast('🗑 האימון הנוכחי נמחק ולא נספר');
@@ -1137,10 +1165,12 @@ function completeEntireWorkout(isPartial = false) {
       isPartial,
     }
   );
-  // Push completed workout & updated records/overload state to Firestore!
+  // Push completed workout & force-clear activeSession in Firestore so it can NEVER resurrect!
   const savedEntry = appState.persisted.history.find((h) => h.id === entryId);
+  appState.setLogs = {};
   if (savedEntry) pushWorkoutToCloud(savedEntry);
-  syncStateNow(true);
+  syncStateNow(true, { clearSession: true });
+  renderResumeBanner();
   appState.lastCompletedMeta = { entryId, rollbackSnapshot };
   $('summary-title').textContent = isPartial
     ? 'אימון חלקי נשמר!'
@@ -1208,11 +1238,21 @@ function openHistoryModal() {
   if (appState.persisted.history.length > 0) {
     html += '<div class="section-divider-label">אימונים שהושלמו</div>';
     for (const item of appState.persisted.history.slice(0, 10)) {
+      let timeStr = '';
+      if (item.isoTimestamp) {
+        const dt = new Date(item.isoTimestamp);
+        if (!Number.isNaN(dt.getTime())) {
+          timeStr = ` · ${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+        }
+      }
+      const totalLoggedSets = Array.isArray(item.exercises)
+        ? item.exercises.reduce((s, ex) => s + (Array.isArray(ex.setsLogged) ? ex.setsLogged.length : 0), 0)
+        : 0;
       html += `
         <div class="record-row">
           <div>
             <strong>${item.dayLabel} (${item.location})${item.isPartial ? ' · חלקי' : ''}</strong>
-            <div style="font-size:0.74rem;color:var(--text-secondary)">${item.date} · מצב: ${item.modeId || 'normal'}</div>
+            <div style="font-size:0.74rem;color:var(--text-secondary)">${item.date}${timeStr}${totalLoggedSets ? ` · ${totalLoggedSets} סטים` : ''} · מצב: ${item.modeId || 'normal'}</div>
           </div>
           <div style="display:flex;gap:6px;align-items:center;">
             <button type="button" class="text-mini-btn copy-hist-btn" data-log="${encodeURIComponent(item.logText)}">העתק לוג</button>
@@ -1420,7 +1460,7 @@ function bindEvents() {
   $('btn-discard-saved-session').addEventListener('click', () => {
     soundEngine.tap();
     clearActiveSession(appState.persisted);
-    syncStateNow(true);
+    syncStateNow(true, { clearSession: true });
     renderResumeBanner();
     showToast('🗑 האימון הפעיל נמחק ולא נספר');
   });
@@ -1447,7 +1487,7 @@ function bindEvents() {
           appState.lastCompletedMeta.rollbackSnapshot.overloadProgress;
         saveState(appState.persisted);
       }
-      syncStateNow(true);
+      syncStateNow(true, { clearSession: true });
       appState.lastCompletedMeta = null;
     }
     $('modal-summary').classList.add('is-hidden');
