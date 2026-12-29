@@ -6,9 +6,9 @@ import {
   WORKOUT_DAYS,
   getAdjustedDayExercises,
   getDayWarmup,
-} from './data/workouts.js?v=8';
+} from './data/workouts.js?v=10';
 import { renderMuscleThumbnailSVG } from './components/MuscleMiniMap.js';
-import { AnatomicalViewer } from './three/AnatomicalScene.js?v=8';
+import { AnatomicalViewer } from './three/AnatomicalScene.js?v=10';
 import { soundEngine } from './utils/audio.js';
 import {
   addCloudWaterSip,
@@ -314,9 +314,12 @@ function renderWeeklyBoard() {
       const rows = items
         .map((ex) => {
           const exIdx = exercises.indexOf(ex);
+          const extraLeftActive = ex.extraLeftSet && !appState.persisted.disabledExtraLeft[ex.id];
           const tagParts = [];
           if (ex.anchorNum) tagParts.push(`עוגן #${ex.anchorLabel || ex.anchorNum}`);
-          if (ex.unilateral) tagParts.push('שמאל קודם');
+          if (ex.unilateral && extraLeftActive) tagParts.push('שמאל קודם +1');
+          else if (ex.unilateral) tagParts.push('שמאל קודם');
+          else if (extraLeftActive) tagParts.push('+1 סט שמאל');
           if (ex.circuitGroup) tagParts.push(`סבב ${ex.circuitPos}/3`);
           const primaryStr = ex.primaryMuscles
             .slice(0, 2)
@@ -488,7 +491,13 @@ function renderOverview() {
               ${ex.anchorNum ? `<span class="anchor-badge">עוגן #${ex.anchorLabel || ex.anchorNum}</span>` : ''}
               ${circuitBadge}
               ${stageBadge}
-              ${ex.unilateral ? `<span class="left-badge-mini">שמאל קודם${extraLeftActive ? ' +1' : ''}</span>` : ''}
+              ${
+                ex.unilateral
+                  ? `<span class="left-badge-mini">שמאל קודם${extraLeftActive ? ' +1' : ''}</span>`
+                  : extraLeftActive
+                  ? `<span class="left-badge-mini">+1 סט שמאל</span>`
+                  : ''
+              }
             </div>
             <h3 class="ex-card-title">${ex.nameHe}</h3>
             <div class="ex-card-sub">

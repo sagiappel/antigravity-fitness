@@ -2593,4 +2593,118 @@ export const EXERCISE_ANIMATIONS = {
       }
     },
   },
+
+  /* =========================================================================
+     34. DUMBBELL FLOOR PRESS (Supine on mat, knees bent & feet flat, 45°
+         elbow tuck resting cleanly on mat at bottom, vertical forearms,
+         crisp press to convergence over mid-chest!)
+     ========================================================================= */
+  db_floor_press: {
+    order: 'down-first',
+    camera: { pos: [1.88, 1.34, 1.18], target: [0.0, 0.25, -0.10] },
+    animate(rig, props, t, phaseInfo) {
+      const p = phaseInfo.progress; // 0 = top press lockout over chest, 1 = bottom pause with upper arms on mat
+      props.mat.visible = true;
+      props.mat.position.set(0, 0.008, 0.0);
+      props.leftDumbbell.visible = true;
+      props.rightDumbbell.visible = true;
+
+      // Natural ~30° neutral-pronated floor press dumbbell angle (shaft across chest, plates clear of torso)
+      props.leftDumbbell.rotation.set(Math.PI / 2, 0, -0.45);
+      props.rightDumbbell.rotation.set(Math.PI / 2, 0, 0.45);
+
+      // Supine flat on mat, head toward -Z, knees bent toward +Z
+      rig.pelvis.position.set(0, 0.118, 0.0);
+      rig.pelvis.rotation.set(-Math.PI / 2, 0, 0);
+      rig.spineLower.rotation.set(0.02, 0, 0);
+      rig.spineUpper.rotation.set(0.03, 0, 0);
+      rig.neck.rotation.set(0.06, 0, 0);
+
+      // Scapulae retracted and anchored down onto the mat
+      setScapula(rig, lerp(-0.004, -0.014, p), -0.012, lerp(0.006, -0.016, p));
+
+      // Bent knees (~70°), feet planted flat on floor for lower-back protection
+      _tL.set(0.15, RIG_DIMS.FOOT_HEIGHT, 0.64);
+      _tR.set(-0.15, RIG_DIMS.FOOT_HEIGHT, 0.64);
+      _pL.set(0.16, 0.72, 0.36);
+      _pR.set(-0.16, 0.72, 0.36);
+      solveTwoBoneLimb(rig.leftHip, rig.leftKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tL, _pL, 'leg');
+      solveTwoBoneLimb(rig.rightHip, rig.rightKnee, RIG_DIMS.THIGH, RIG_DIMS.SHIN, _tR, _pR, 'leg');
+      keepFootFlatWorld(rig.leftFoot, 0.0);
+      keepFootFlatWorld(rig.rightFoot, 0.0);
+      setToes(rig, 0, 0);
+
+      // Wrists travel vertically from mid-chest lockout (y=0.64) down to laser-vertical forearms at floor pause (y=0.335)
+      const wx = lerp(0.17, 0.43, p);
+      const wy = lerp(0.64, 0.335, p);
+      const wz = lerp(-0.34, -0.25, p);
+      // 45° elbow arrow — elbows touch mat cleanly directly beneath wrists at p=1!
+      const px = lerp(0.32, 0.46, p);
+      const py = lerp(0.32, 0.06, p);
+      const pz = lerp(-0.24, -0.22, p);
+
+      _tL.set(wx, wy, wz);
+      _tR.set(-wx, wy, wz);
+      _pL.set(px, py, pz);
+      _pR.set(-px, py, pz);
+      solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      setHand(rig, 'both', 'grip');
+    },
+  },
+
+  /* =========================================================================
+     35. UNDERHAND CLOSE-GRIP INVERTED ROW (Shoulder-width supinated grip on
+         low bar, elbows tucked tightly to ribs driving toward hips to fire
+         lats + biceps, head safely clear past bar in -Z!)
+     ========================================================================= */
+  underhand_inverted_row: {
+    order: 'up-first',
+    camera: { pos: [1.98, 1.00, -1.32], target: [0.0, 0.56, 0.14] },
+    animate(rig, props, t, phaseInfo) {
+      const p = phaseInfo.progress; // 0 = straight-arm hang, 1 = lower chest pulled to bar with tight elbows
+      props.lowBar.visible = true;
+
+      const barY = RIG_DIMS.BAR_LOW_Y;
+      const heelZ = 1.16;
+      const heelY = 0.06;
+      const elevAngle = lerp(0.26, 0.55, p);
+      const pelvisDist = 0.88;
+
+      rig.pelvis.position.set(
+        0,
+        heelY + pelvisDist * Math.sin(elevAngle),
+        heelZ - pelvisDist * Math.cos(elevAngle)
+      );
+      rig.pelvis.rotation.set(-(Math.PI / 2 - elevAngle), 0, 0);
+
+      rig.spineLower.rotation.set(0.0, 0, 0);
+      rig.spineUpper.rotation.set(lerp(0.03, -0.07, p), 0, 0);
+      rig.neck.rotation.set(0.12, 0, 0);
+
+      // Scapular depression & retraction squeeze at top
+      setScapula(rig, lerp(0.008, -0.012, p), lerp(0.004, -0.022, p), lerp(0.014, -0.026, p));
+
+      rig.leftHip.rotation.set(0, 0, 0.04);
+      rig.rightHip.rotation.set(0, 0, -0.04);
+      rig.leftKnee.rotation.set(0.03, 0, 0);
+      rig.rightKnee.rotation.set(0.03, 0, 0);
+      rig.leftFoot.rotation.set(-0.28, 0, 0);
+      rig.rightFoot.rotation.set(-0.28, 0, 0);
+
+      // Narrow shoulder-width supinated grip (0.17m vs 0.35m wide row)
+      const gripX = 0.17;
+      _tL.set(gripX, barY - 0.045, 0);
+      _tR.set(-gripX, barY - 0.045, 0);
+      // Tight sagittal elbow drive tucked close to ribcage toward hips!
+      _pL.set(gripX + 0.07, 0.08, 0.44);
+      _pR.set(-gripX - 0.07, 0.08, 0.44);
+
+      solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      rig.leftHand.rotation.set(0, Math.PI, 0);
+      rig.rightHand.rotation.set(0, Math.PI, 0);
+      setHand(rig, 'both', 'grip');
+    },
+  },
 };
