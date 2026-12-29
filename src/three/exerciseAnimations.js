@@ -21,15 +21,15 @@ const _bandAnchor = new THREE.Vector3();
 const _bandL = new THREE.Vector3();
 const _bandR = new THREE.Vector3();
 
-// Segment lengths matching AnatomicalScene.js rig construction
+// Segment lengths matching the 28-bone rigged athletic_male_rigged.glb skeleton
 export const RIG_DIMS = {
-  UPPER_ARM: 0.30,
-  FOREARM: 0.26,
-  HAND_GRIP: 0.06,
-  THIGH: 0.43,
-  SHIN: 0.42,
-  FOOT_HEIGHT: 0.06,
-  PELVIS_STAND_Y: 0.93,
+  UPPER_ARM: 0.287,
+  FOREARM: 0.256,
+  HAND_GRIP: 0.064,
+  THIGH: 0.413,
+  SHIN: 0.391,
+  FOOT_HEIGHT: 0.075,
+  PELVIS_STAND_Y: 0.92,
   BAR_HIGH_Y: 2.22,
   BAR_LOW_Y: 0.92,
   DIP_BAR_Y: 1.22,
@@ -127,12 +127,12 @@ export function resetRigAndProps(rig, props) {
     }
     if (props.leftDumbbell) {
       props.leftDumbbell.visible = false;
-      props.leftDumbbell.position.set(0, -RIG_DIMS.HAND_GRIP, 0.01);
+      props.leftDumbbell.position.set(-0.020, -0.084, 0.014);
       props.leftDumbbell.rotation.set(0, 0, Math.PI / 2);
     }
     if (props.rightDumbbell) {
       props.rightDumbbell.visible = false;
-      props.rightDumbbell.position.set(0, -RIG_DIMS.HAND_GRIP, 0.01);
+      props.rightDumbbell.position.set(0.020, -0.084, 0.014);
       props.rightDumbbell.rotation.set(0, 0, Math.PI / 2);
     }
   }
@@ -152,7 +152,8 @@ export function resetRigAndProps(rig, props) {
  * @param {'arm'|'leg'} limbType      - 'arm' bends toward local +Z (rx < 0); 'leg' bends toward -Z (rx > 0)
  */
 export function solveTwoBoneLimb(upperJoint, midJoint, L1, L2, targetWorld, poleWorld, limbType = 'arm') {
-  const parent = upperJoint.parent;
+  const parent = upperJoint?.parent;
+  if (!parent || !midJoint) return;
   parent.updateWorldMatrix(true, false);
   _invParentMat.copy(parent.matrixWorld).invert();
 
@@ -499,14 +500,19 @@ export const EXERCISE_ANIMATIONS = {
       rig.rightHand.rotation.set(0, 0, 0.12);
 
       // Working LEFT arm: hangs vertically at p=0 (~23° real abduction!) -> sweeps out
-      // in +22° forward scapular plane to ~90° shoulder height with neutral thumb-forward wrist!
-      const raiseZ = lerp(0.41, 1.54, p);
-      const scapPlaneForward = lerp(-0.14, -0.36, p);
+      // in +20° forward scapular plane to ~86° shoulder height with real scapulohumeral clavicle lift!
+      const clavLift = lerp(0.02, 0.24, p);
+      if (rig.leftClavicle) {
+        rig.leftClavicle.rotation.set(0, -0.05 * p, clavLift);
+      }
+      const raiseZ = lerp(0.39, 1.28, p);
+      const scapPlaneForward = lerp(-0.14, -0.34, p);
       rig.leftShoulder.rotation.order = 'XZY';
-      rig.leftShoulder.rotation.set(scapPlaneForward, 0.06 * p, raiseZ); // Neutral/slight ER — NEVER thumb down!
-      rig.leftElbow.rotation.set(-0.26, 0, 0); // Soft 15° elbow bend
-      rig.leftHand.rotation.set(0, 0, 0.04 * p); // Neutral straight wrist
+      rig.leftShoulder.rotation.set(scapPlaneForward, 0.06 * p, raiseZ);
+      rig.leftElbow.rotation.set(-0.26, 0, 0);
+      rig.leftHand.rotation.set(0.04, 0, lerp(0.04, -0.06, p));
 
+      props.leftDumbbell.position.set(-0.022, -0.086, 0.014);
       props.leftDumbbell.rotation.set(Math.PI / 2, 0, 0);
       setHand(rig, 'both', 'grip');
     },

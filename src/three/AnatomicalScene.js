@@ -1,12 +1,17 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import {
   EXERCISE_ANIMATIONS,
   RIG_DIMS,
   resetRigAndProps,
   smoothstep,
-} from './exerciseAnimations.js?v=12';
+} from './exerciseAnimations.js?v=16';
 
 export const ALL_MUSCLE_IDS = [
   'upper_chest',
@@ -33,11 +38,55 @@ export const ALL_MUSCLE_IDS = [
   'tibialis',
 ];
 
-/**
- * Unilateral left-side demonstrated exercises:
- * Only `'left'` and `'center'` muscles illuminate in red/coral while the stabilizing
- * right limb remains sleek neutral satin-clay.
- */
+// 16 bilateral UV atlas regions (4 RGBA 2048x2048 masks, Left & Right split live via bind-pose X)
+export const UV_MUSCLE_ORDER = [
+  'chest',       // 0  (pack0.r)
+  'front_delts', // 1  (pack0.g)
+  'side_delts',  // 2  (pack0.b)
+  'rear_delts',  // 3  (pack0.a)
+  'traps',       // 4  (pack1.r)
+  'lats',        // 5  (pack1.g)
+  'lower_back',  // 6  (pack1.b)
+  'biceps',      // 7  (pack1.a)
+  'triceps',     // 8  (pack2.r)
+  'forearms',    // 9  (pack2.g)
+  'abs',         // 10 (pack2.b)
+  'obliques',    // 11 (pack2.a)
+  'glutes',      // 12 (pack3.r)
+  'quads',       // 13 (pack3.g)
+  'hamstrings',  // 14 (pack3.b)
+  'calves',      // 15 (pack3.a)
+];
+
+// Map all 22 app muscle IDs onto the 16 bilateral UV atlas indices
+const APP_ID_TO_UV_INDEX = {
+  upper_chest: 0,
+  chest: 0,
+  front_delts: 1,
+  side_delts: 2,
+  rear_delts: 3,
+  traps: 4,
+  upper_back: 4,
+  lats: 5,
+  lower_back: 6,
+  biceps: 7,
+  brachialis: 7,
+  triceps: 8,
+  forearms: 9,
+  abs: 10,
+  obliques: 11,
+  glutes: 12,
+  abductors: 12,
+  quads: 13,
+  adductors: 13,
+  hamstrings: 14,
+  calves: 15,
+  tibialis: 15,
+};
+
+// Center-torso stabilizing muscles stay bilateral even during unilateral left-limb demos
+const CENTER_CORE_INDICES = new Set([6, 10]); // lower_back, abs
+
 const UNILATERAL_LEFT_ANIMS = new Set([
   'lateral_raise_single',
   'overhead_triceps_single',
@@ -48,234 +97,95 @@ const UNILATERAL_LEFT_ANIMS = new Set([
   'balance_reach',
 ]);
 
+// Versioned static asset paths (resolved relative to document root)
+const ASSET_VER = 'v4';
+const RIGGED_GLB_URL = `./assets/models/mannequin/athletic_male_rigged.glb?${ASSET_VER}`;
+const MASK_URLS = [
+  `./assets/models/mannequin/masks/masks_pack0_2k.png?${ASSET_VER}`,
+  `./assets/models/mannequin/masks/masks_pack1_2k.png?${ASSET_VER}`,
+  `./assets/models/mannequin/masks/masks_pack2_2k.png?${ASSET_VER}`,
+  `./assets/models/mannequin/masks/masks_pack3_2k.png?${ASSET_VER}`,
+];
+const DETAIL_URL = `./assets/models/mannequin/masks/muscle_detail_2k.png?${ASSET_VER}`;
+const PICK_URL = `./assets/models/mannequin/masks/muscle_pick_256.png?${ASSET_VER}`;
+
 const THEME_PALETTES = {
   dark: {
-    bodyColor: 0xd8dee7,
-    jointColor: 0xd4dbe5,
-    muscleInactive: 0xc2c9d5,
-    // Deep rich striated anatomical crimson & softer coral (zero neon orange!)
-    musclePrimary: 0xd9221e,
-    musclePrimaryEmissive: 0x7f0c08,
-    muscleSecondary: 0xe86a5e,
-    muscleSecondaryEmissive: 0x4c1410,
-    floorColor: 0x141a24,
+    bodyColor: 0x9ca4b0,
+    shortsColor: 0x121419,
+    exposure: 0.87,
+    envIntensity: 0.14,
+    hemiSky: 0x8a9ab5,
+    hemiGround: 0x07080c,
+    hemiIntensity: 0.16,
+    keyColor: 0xf3f6fc,
+    keyIntensity: 1.78,
+    fillColor: 0xa8b8d4,
+    fillIntensity: 0.24,
+    backKeyColor: 0xf0f3f8,
+    backKeyIntensity: 1.52,
+    rimLeftColor: 0xb6ceff,
+    rimLeftIntensity: 1.05,
+    rimRightColor: 0xc2d6ff,
+    rimRightIntensity: 0.98,
+    floorColor: 0x12161f,
     floorOpacity: 0.56,
-    floorRingColor: 0x334155,
-    propDark: 0x1e2532,
+    floorRingColor: 0x2a3446,
+    shadowOpacity: 0.56,
+    propDark: 0x1a1e26,
     propMetal: 0x8b98aa,
-    propPad: 0x181f2a,
+    propPad: 0x141820,
     propWood: 0x5c4635,
     propBand: 0x14b8a6,
-    matColor: 0x192536,
-    wallColor: 0x232b38,
-    wallFrameColor: 0x181f2a,
+    matColor: 0x16202e,
+    wallColor: 0x1f2531,
+    wallFrameColor: 0x141923,
     wallOpacity: 0.90,
-    envIntensity: 0.55,
-    hemiSky: 0xdbe8fc,
-    hemiGround: 0x171d29,
-    hemiIntensity: 0.62,
-    keyColor: 0xfff5e8,
-    keyIntensity: 1.55,
-    rimColor: 0x7dd3fc,
-    rimIntensity: 0.95,
-    fillColor: 0xc4d0e0,
-    fillIntensity: 0.42,
   },
   light: {
-    bodyColor: 0xd9d4cb,
-    jointColor: 0xd5d0c7,
-    muscleInactive: 0xc5bfb5,
-    musclePrimary: 0xd9221e,
-    musclePrimaryEmissive: 0x7f0c08,
-    muscleSecondary: 0xe86a5e,
-    muscleSecondaryEmissive: 0x4c1410,
+    bodyColor: 0xb5bcc6,
+    shortsColor: 0x181b22,
+    exposure: 0.96,
+    envIntensity: 0.28,
+    hemiSky: 0xffffff,
+    hemiGround: 0xc8c0b4,
+    hemiIntensity: 0.36,
+    keyColor: 0xfffaf2,
+    keyIntensity: 1.65,
+    fillColor: 0xdce4f0,
+    fillIntensity: 0.34,
+    backKeyColor: 0xf4f6fa,
+    backKeyIntensity: 1.25,
+    rimLeftColor: 0xdce8ff,
+    rimLeftIntensity: 0.65,
+    rimRightColor: 0xfff0d8,
+    rimRightIntensity: 0.58,
     floorColor: 0xe6e0d4,
     floorOpacity: 0.64,
     floorRingColor: 0xc2b9aa,
-    propDark: 0x2f3846,
+    shadowOpacity: 0.26,
+    propDark: 0x2b323e,
     propMetal: 0x9aa4b2,
-    propPad: 0x26303e,
+    propPad: 0x232a36,
     propWood: 0x8b6b4d,
     propBand: 0x0d9488,
     matColor: 0x1c4b5a,
     wallColor: 0xded7c9,
     wallFrameColor: 0xbcb4a5,
     wallOpacity: 0.90,
-    envIntensity: 0.75,
-    hemiSky: 0xffffff,
-    hemiGround: 0xd2c9b8,
-    hemiIntensity: 0.78,
-    keyColor: 0xfffaf0,
-    keyIntensity: 1.48,
-    rimColor: 0xfff0d6,
-    rimIntensity: 0.68,
-    fillColor: 0xe2e8f0,
-    fillIntensity: 0.48,
   },
 };
 
-/* ============================================================================
-   PROCEDURAL STUDIO CANVAS TEXTURES (Zero external assets, instant GPU upload)
-   ============================================================================ */
+const ALL_BONE_NAMES = [
+  'pelvis', 'spineLower', 'spineUpper', 'chest', 'neck', 'head',
+  'leftClavicle', 'leftShoulder', 'leftElbow', 'leftHand', 'leftFingers', 'leftFingersMid', 'leftThumb',
+  'rightClavicle', 'rightShoulder', 'rightElbow', 'rightHand', 'rightFingers', 'rightFingersMid', 'rightThumb',
+  'leftHip', 'leftKnee', 'leftFoot', 'leftToes',
+  'rightHip', 'rightKnee', 'rightFoot', 'rightToes',
+];
 
-function hash2D(x, y) {
-  const n = Math.sin(x * 127.1 + y * 311.7) * 43758.5453123;
-  return n - Math.floor(n);
-}
-
-/**
- * High-res 512x512 procedural anatomical muscle-fiber striation bump & roughness maps.
- * Longitudinal myofibril bundles run along the V axis (origin -> insertion) so active
- * crimson muscles show authentic Visible Body / Cycles striations under studio rim light.
- */
-function createMuscleFiberTexture() {
-  const size = 512;
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bCtx = bumpCanvas.getContext('2d');
-  const bImg = bCtx.createImageData(size, size);
-
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = size;
-  roughCanvas.height = size;
-  const rCtx = roughCanvas.getContext('2d');
-  const rImg = rCtx.createImageData(size, size);
-
-  const bData = bImg.data;
-  const rData = rImg.data;
-  const TWO_PI = Math.PI * 2;
-
-  for (let y = 0; y < size; y++) {
-    const v = y / size;
-    const poleFade = Math.sin(Math.PI * v);
-    const fiberStrength = 0.30 + 0.70 * Math.pow(poleFade, 0.50);
-
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-
-      const warp =
-        0.011 * Math.sin(v * TWO_PI * 2.0 + u * TWO_PI * 3.0) +
-        0.006 * Math.sin(v * TWO_PI * 5.0 - u * TWO_PI * 7.0);
-      const uw = u + warp;
-
-      const coarseBundle = Math.sin(uw * TWO_PI * 16.0);
-      const midFascicle = Math.sin(uw * TWO_PI * 44.0 + 0.7 * Math.sin(v * TWO_PI * 3.0));
-      const fineFiber = Math.sin(uw * TWO_PI * 102.0 + 0.4 * Math.cos(v * TWO_PI * 6.0));
-      const septa = Math.pow(Math.abs(Math.sin(uw * TWO_PI * 8.0)), 0.42) * 2.0 - 1.0;
-      const microGrain = (hash2D(x * 0.75, y * 0.35) - 0.5) * 0.14;
-
-      const combined =
-        (0.34 * septa + 0.30 * coarseBundle + 0.22 * midFascicle + 0.14 * fineFiber) *
-          fiberStrength +
-        microGrain;
-
-      const bumpVal = Math.max(0, Math.min(255, Math.round(128 + combined * 116)));
-      // Raised myofibrils = tight satin sheen; inter-fascicle grooves = deeper matte shadow
-      const roughVal = Math.max(54, Math.min(230, Math.round(140 - combined * 58)));
-
-      const idx = (y * size + x) * 4;
-      bData[idx] = bumpVal;
-      bData[idx + 1] = bumpVal;
-      bData[idx + 2] = bumpVal;
-      bData[idx + 3] = 255;
-
-      rData[idx] = roughVal;
-      rData[idx + 1] = roughVal;
-      rData[idx + 2] = roughVal;
-      rData[idx + 3] = 255;
-    }
-  }
-
-  bCtx.putImageData(bImg, 0, 0);
-  rCtx.putImageData(rImg, 0, 0);
-
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(2.2, 1.0);
-  bumpMap.anisotropy = 4;
-
-  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
-  roughnessMap.wrapS = THREE.RepeatWrapping;
-  roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(2.2, 1.0);
-  roughnessMap.anisotropy = 4;
-
-  return { bumpMap, roughnessMap };
-}
-
-/**
- * Subtle 512x512 sculpted matte satin-clay micro-grain texture for the neutral mannequin body.
- */
-function createClayMicroGrainTexture() {
-  const size = 512;
-
-  const roughCanvas = document.createElement('canvas');
-  roughCanvas.width = size;
-  roughCanvas.height = size;
-  const rCtx = roughCanvas.getContext('2d');
-  const rImg = rCtx.createImageData(size, size);
-
-  const bumpCanvas = document.createElement('canvas');
-  bumpCanvas.width = size;
-  bumpCanvas.height = size;
-  const bCtx = bumpCanvas.getContext('2d');
-  const bImg = bCtx.createImageData(size, size);
-
-  const rData = rImg.data;
-  const bData = bImg.data;
-  const TWO_PI = Math.PI * 2;
-
-  for (let y = 0; y < size; y++) {
-    const v = y / size;
-    for (let x = 0; x < size; x++) {
-      const u = x / size;
-      const macro =
-        0.5 * Math.sin(u * TWO_PI * 4.0) * Math.cos(v * TWO_PI * 4.0) +
-        0.3 * Math.sin((u + v) * TWO_PI * 9.0);
-      const grain = (hash2D(x, y) - 0.5) * 0.85 + (hash2D(x * 0.5, y * 0.5) - 0.5) * 0.45;
-
-      const roughVal = Math.max(122, Math.min(180, Math.round(150 + macro * 9 + grain * 16)));
-      const bumpVal = Math.max(102, Math.min(154, Math.round(128 + macro * 5 + grain * 14)));
-
-      const idx = (y * size + x) * 4;
-      rData[idx] = roughVal;
-      rData[idx + 1] = roughVal;
-      rData[idx + 2] = roughVal;
-      rData[idx + 3] = 255;
-
-      bData[idx] = bumpVal;
-      bData[idx + 1] = bumpVal;
-      bData[idx + 2] = bumpVal;
-      bData[idx + 3] = 255;
-    }
-  }
-
-  rCtx.putImageData(rImg, 0, 0);
-  bCtx.putImageData(bImg, 0, 0);
-
-  const roughnessMap = new THREE.CanvasTexture(roughCanvas);
-  roughnessMap.wrapS = THREE.RepeatWrapping;
-  roughnessMap.wrapT = THREE.RepeatWrapping;
-  roughnessMap.repeat.set(3.0, 3.0);
-  roughnessMap.anisotropy = 4;
-
-  const bumpMap = new THREE.CanvasTexture(bumpCanvas);
-  bumpMap.wrapS = THREE.RepeatWrapping;
-  bumpMap.wrapT = THREE.RepeatWrapping;
-  bumpMap.repeat.set(3.0, 3.0);
-  bumpMap.anisotropy = 4;
-
-  return { roughnessMap, bumpMap };
-}
-
-/**
- * Crisp 256x256 diamond knurl bump texture for metallic pull-up/dip/dumbbell bars & step grip top.
- */
 function createKnurlTexture() {
-  const size = 256;
+  const size = 128;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -283,14 +193,11 @@ function createKnurlTexture() {
   const img = ctx.createImageData(size, size);
   const data = img.data;
   const TWO_PI = Math.PI * 2;
-
   for (let y = 0; y < size; y++) {
     const v = y / size;
     for (let x = 0; x < size; x++) {
       const u = x / size;
-      const d1 = Math.sin((u + v) * TWO_PI * 24.0);
-      const d2 = Math.sin((u - v) * TWO_PI * 24.0);
-      const val = Math.max(0, Math.min(255, Math.round(128 + d1 * d2 * 96)));
+      const val = Math.max(0, Math.min(255, Math.round(128 + Math.sin((u + v) * TWO_PI * 20) * Math.sin((u - v) * TWO_PI * 20) * 90)));
       const idx = (y * size + x) * 4;
       data[idx] = val;
       data[idx + 1] = val;
@@ -298,377 +205,44 @@ function createKnurlTexture() {
       data[idx + 3] = 255;
     }
   }
-
   ctx.putImageData(img, 0, 0);
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(4, 2);
-  tex.anisotropy = 4;
   return tex;
 }
 
-/* ============================================================================
-   ANATOMICAL SCULPTING GEOMETRY BUILDERS
-   ============================================================================ */
-
-/**
- * Lofted organic anatomical cross-section mesh oriented along Y (rings ordered bottom -> top).
- * Supports smooth anatomical contours: anterior chest fullness, gluteal fullness,
- * vertebral spine furrow, linea alba midline, superellipse athletic ribcage, guaranteed outward normals.
- */
-function createAnatomicalSectionGeo(rings, radialSegs = 32) {
-  const numRings = rings.length;
-  const stride = radialSegs + 1;
-  const positions = new Float32Array(numRings * stride * 3);
-  const uvs = new Float32Array(numRings * stride * 2);
-  const indices = [];
-
-  for (let r = 0; r < numRings; r++) {
-    const ring = rings[r];
-    const y = ring.y;
-    const rx = Math.max(0.001, ring.rx);
-    const rz = Math.max(0.001, ring.rz);
-    const zOff = ring.zOffset || 0;
-    const frontFlat = ring.frontFlat || 0;
-    const backGroove = ring.backGroove || 0;
-    const frontGroove = ring.frontGroove || 0;
-    const squareness = ring.squareness || 0;
-    const taperBack = ring.taperBack || 0;
-    const pecShelf = ring.pecShelf || 0;
-    const gluteCurve = ring.gluteCurve || 0;
-    const vCoord = r / Math.max(1, numRings - 1);
-
-    for (let s = 0; s <= radialSegs; s++) {
-      const uCoord = s / radialSegs;
-      const theta = uCoord * Math.PI * 2;
-      const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-
-      let sx = sinT;
-      let cz = cosT;
-      if (squareness !== 0) {
-        const exp = 1 - squareness * 0.28;
-        sx = Math.sign(sinT) * Math.pow(Math.abs(sinT), exp);
-        cz = Math.sign(cosT) * Math.pow(Math.abs(cosT), exp);
-      }
-
-      const backWidthFactor = cz < 0 ? 1 - taperBack * Math.abs(cz) : 1;
-      let x = rx * sx * backWidthFactor;
-      let z = rz * cz;
-
-      if (frontFlat > 0 && cosT > 0) {
-        z *= 1 - frontFlat * Math.pow(cosT, 3.0);
-      }
-      // Subtle bilateral pectoral athletic contour built smoothly into base chest
-      if (pecShelf > 0 && cosT > 0.15) {
-        const sidePeak = Math.sin(Math.min(Math.PI, Math.abs(sinT) * 2.1));
-        z += pecShelf * Math.pow(cosT, 1.5) * Math.pow(Math.max(0, sidePeak), 1.4);
-      }
-      // Subtle bilateral gluteal fullness built smoothly into base pelvis
-      if (gluteCurve > 0 && cosT < -0.15) {
-        const sidePeak = Math.sin(Math.min(Math.PI, Math.abs(sinT) * 2.15));
-        z -= gluteCurve * Math.pow(-cosT, 1.4) * Math.pow(Math.max(0, sidePeak), 1.3);
-      }
-      // Vertebral spine / gluteal midline furrow down center-back (cosT -> -1)
-      if (backGroove > 0 && cosT < 0) {
-        const grooveMask = Math.pow(Math.max(0, -cosT), 8.0);
-        z += backGroove * grooveMask;
-      }
-      // Subtle sternum / linea alba midline contour down center-front (cosT -> +1)
-      if (frontGroove > 0 && cosT > 0) {
-        const frontMask = Math.pow(Math.max(0, cosT), 10.0);
-        z -= frontGroove * frontMask;
-      }
-
-      z += zOff;
-
-      const vi = r * stride + s;
-      positions[vi * 3] = x;
-      positions[vi * 3 + 1] = y;
-      positions[vi * 3 + 2] = z;
-
-      uvs[vi * 2] = uCoord;
-      uvs[vi * 2 + 1] = vCoord;
-    }
-  }
-
-  for (let r = 0; r < numRings - 1; r++) {
-    for (let s = 0; s < radialSegs; s++) {
-      const a = r * stride + s;
-      const b = r * stride + (s + 1);
-      const c = (r + 1) * stride + s;
-      const d = (r + 1) * stride + (s + 1);
-      indices.push(a, b, c);
-      indices.push(b, d, c);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
+function createDarkStudioBgTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const ctx = c.getContext('2d');
+  const grad = ctx.createRadialGradient(256, 200, 15, 256, 256, 370);
+  grad.addColorStop(0.0, '#181b23');
+  grad.addColorStop(0.55, '#0c0e13');
+  grad.addColorStop(1.0, '#050608');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 512, 512);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
-/**
- * Unified, classical museum artist-mannequin sculpted head geometry.
- * Smooth oval cranium tapering gracefully to a clean athletic jawline & chin, with a
- * subtle integrated facial plane & smooth nose ridge baked directly into the mesh
- * (zero protruding cheek balls or blocky T-bar brow/nose primitives!).
- */
-function createSculptedHeadGeo() {
-  const rings = [
-    { y: 0.008, rx: 0.010, rz: 0.012, zOff: 0.036, jawTaper: 0.20 },
-    { y: 0.018, rx: 0.032, rz: 0.040, zOff: 0.028, jawTaper: 0.24 },
-    { y: 0.036, rx: 0.050, rz: 0.058, zOff: 0.019, jawTaper: 0.22 },
-    { y: 0.058, rx: 0.063, rz: 0.072, zOff: 0.011, jawTaper: 0.16 },
-    { y: 0.082, rx: 0.070, rz: 0.081, zOff: 0.005, jawTaper: 0.08 },
-    { y: 0.106, rx: 0.073, rz: 0.088, zOff: 0.001, jawTaper: 0.03 },
-    { y: 0.130, rx: 0.075, rz: 0.092, zOff: -0.002, jawTaper: 0.00 },
-    { y: 0.156, rx: 0.076, rz: 0.095, zOff: -0.005, jawTaper: 0.00 },
-    { y: 0.180, rx: 0.071, rz: 0.089, zOff: -0.007, jawTaper: 0.00 },
-    { y: 0.200, rx: 0.057, rz: 0.072, zOff: -0.008, jawTaper: 0.00 },
-    { y: 0.214, rx: 0.034, rz: 0.043, zOff: -0.008, jawTaper: 0.00 },
-    { y: 0.222, rx: 0.004, rz: 0.005, zOff: -0.007, jawTaper: 0.00 },
-  ];
-
-  const radialSegs = 40;
-  const numRings = rings.length;
-  const stride = radialSegs + 1;
-  const positions = new Float32Array(numRings * stride * 3);
-  const uvs = new Float32Array(numRings * stride * 2);
-  const indices = [];
-
-  for (let r = 0; r < numRings; r++) {
-    const ring = rings[r];
-    const { y, rx, rz, zOff, jawTaper } = ring;
-    const vCoord = r / (numRings - 1);
-
-    for (let s = 0; s <= radialSegs; s++) {
-      const uCoord = s / radialSegs;
-      const theta = uCoord * Math.PI * 2;
-      const sinT = Math.sin(theta);
-      const cosT = Math.cos(theta);
-
-      // Clean oval cranium with gentle jaw narrowing posteriorly
-      const backNarrow = cosT < 0 ? 1 - jawTaper * Math.abs(cosT) : 1;
-      let x = rx * sinT * backNarrow;
-      let z = rz * cosT;
-
-      // Subtle classical mannequin facial plane flattening on anterior mid-face
-      if (cosT > 0 && y > 0.04 && y < 0.15) {
-        const faceHeightMask = Math.sin(((y - 0.04) / 0.11) * Math.PI);
-        z -= 0.005 * faceHeightMask * Math.pow(cosT, 2.5);
-      }
-
-      // Smoothly integrated minimalist artist-mannequin nose ridge (zero bolted-on blocks!)
-      if (cosT > 0.35 && y >= 0.070 && y <= 0.136) {
-        const lateralMask = Math.exp(-Math.pow(sinT / 0.145, 2));
-        // Gentle ramp peaking near nasal tip (y = 0.088), tapering smoothly to brow bridge
-        const dy = (y - 0.089) / (y < 0.089 ? 0.014 : 0.036);
-        const verticalMask = Math.exp(-dy * dy);
-        z += 0.0115 * lateralMask * verticalMask;
-      }
-
-      // Ultra-subtle supraorbital brow plane & smooth chin contour (orientation cue only)
-      if (cosT > 0.25) {
-        const browLateral = Math.exp(-Math.pow(sinT / 0.56, 2));
-        const browMask = Math.exp(-Math.pow((y - 0.132) / 0.014, 2));
-        const orbitMask = Math.exp(-Math.pow((y - 0.114) / 0.013, 2));
-        z += 0.0028 * browLateral * browMask;
-        z -= 0.0022 * browLateral * orbitMask;
-
-        const chinMask = Math.exp(-Math.pow((y - 0.024) / 0.015, 2));
-        const chinLateral = Math.exp(-Math.pow(sinT / 0.34, 2));
-        z += 0.0038 * chinMask * chinLateral;
-      }
-
-      z += zOff;
-
-      const vi = r * stride + s;
-      positions[vi * 3] = x;
-      positions[vi * 3 + 1] = y;
-      positions[vi * 3 + 2] = z;
-
-      uvs[vi * 2] = uCoord;
-      uvs[vi * 2 + 1] = vCoord;
-    }
-  }
-
-  for (let r = 0; r < numRings - 1; r++) {
-    for (let s = 0; s < radialSegs; s++) {
-      const a = r * stride + s;
-      const b = r * stride + (s + 1);
-      const c = (r + 1) * stride + s;
-      const d = (r + 1) * stride + (s + 1);
-      indices.push(a, b, c);
-      indices.push(b, d, c);
-    }
-  }
-
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-  geo.setIndex(indices);
-  geo.computeVertexNormals();
-  return geo;
+function createPlaceholderTexture(r = 0, g = 0, b = 0, a = 0) {
+  const data = new Uint8Array([r, g, b, a]);
+  const tex = new THREE.DataTexture(data, 1, 1, THREE.RGBAFormat);
+  tex.flipY = false;
+  tex.colorSpace = THREE.NoColorSpace;
+  tex.needsUpdate = true;
+  return tex;
 }
 
-/**
- * Continuous sculpted rectus abdominis sheet (zero separated Michelin bubbles!).
- * Smoothly wraps around the anterior abdominal wall with crisp midline linea alba
- * and subtle horizontal tendinous inscriptions baked into a single sleek anatomical sheet.
- */
-function createRectusAbdominisGeo({
-  halfWidth = 0.068,
-  height = 0.132,
-  thickness = 0.012,
-  taperTop = 0.96,
-  taperBot = 0.86,
-  curveWrap = 0.014,
-  tendonGrooves = [0.0],
-} = {}) {
-  const geo = new THREE.SphereGeometry(1, 28, 22);
-  const pos = geo.attributes.position;
-
-  for (let i = 0; i < pos.count; i++) {
-    const nx = pos.getX(i);
-    const ny = pos.getY(i);
-    const nz = pos.getZ(i);
-
-    const taper =
-      ny > 0
-        ? 1 - (1 - taperTop) * ny * ny
-        : 1 - (1 - taperBot) * ny * ny;
-
-    // Soft rectangular-athletic horizontal silhouette
-    const sx = Math.sign(nx) * Math.pow(Math.abs(nx), 0.78);
-    const sy = Math.sign(ny) * Math.pow(Math.abs(ny), 0.86);
-
-    let x = sx * halfWidth * taper;
-    let y = sy * (height * 0.5);
-
-    // Flatten back flush into torso; sculpt smooth anterior anatomical grooves
-    let zLocal = nz < 0 ? nz * thickness * 0.25 : Math.pow(nz, 0.75) * thickness;
-
-    if (nz > 0) {
-      // Midline linea alba indentation
-      const midlineGroove = Math.exp(-Math.pow(nx / 0.14, 2));
-      zLocal *= 1 - 0.52 * midlineGroove;
-
-      // Subtle horizontal tendinous inscription creases (continuous athletic 6-pack!)
-      for (let g = 0; g < tendonGrooves.length; g++) {
-        const gy = tendonGrooves[g];
-        const crease = Math.exp(-Math.pow((ny - gy) / 0.11, 2));
-        zLocal *= 1 - 0.34 * crease;
-      }
-    }
-
-    // Wrap smoothly around curved anterior abdominal wall
-    const z = zLocal - curveWrap * (sx * sx);
-    pos.setXYZ(i, x, y, z);
-  }
-
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Create a sculpted, flush-fitting anatomical muscle belly/sheet with organic tendon tapers,
- * curved ribcage/limb wrapping, deep-face flattening, peak belly shift, and fan skewing.
- */
-function createSculptedMuscleGeo({
-  rx = 0.04,
-  ry = 0.09,
-  rz = 0.03,
-  taperTop = 0.72,
-  taperBot = 0.65,
-  peakY = 0.0,
-  flattenBack = 0.52,
-  flattenFront = 0.0,
-  flattenNegX = 0.0,
-  flattenPosX = 0.0,
-  curveZ = 0.0,
-  curveX = 0.0,
-  wrapZByX = 0.0,
-  skewX = 0.0,
-  skewZ = 0.0,
-  squareness = 0.0,
-  widthSegs = 24,
-  heightSegs = 20,
-} = {}) {
-  const geo = new THREE.SphereGeometry(1, widthSegs, heightSegs);
-  const pos = geo.attributes.position;
-
-  for (let i = 0; i < pos.count; i++) {
-    let nx = pos.getX(i);
-    let ny = pos.getY(i);
-    let nz = pos.getZ(i);
-
-    let sy = ny;
-    if (peakY !== 0) {
-      sy = ny + peakY * (1 - ny * ny) * 0.55;
-      sy = Math.max(-1, Math.min(1, sy));
-    }
-
-    const taper =
-      sy > 0
-        ? 1 - (1 - taperTop) * Math.pow(sy, 1.85)
-        : 1 - (1 - taperBot) * Math.pow(-sy, 1.85);
-
-    if (squareness > 0) {
-      const e = 1 - squareness * 0.28;
-      nx = Math.sign(nx) * Math.pow(Math.abs(nx), e);
-      nz = Math.sign(nz) * Math.pow(Math.abs(nz), e);
-    }
-
-    if (flattenBack > 0 && nz < 0) nz *= 1 - flattenBack;
-    if (flattenFront > 0 && nz > 0) nz *= 1 - flattenFront;
-    if (flattenNegX > 0 && nx < 0) nx *= 1 - flattenNegX;
-    if (flattenPosX > 0 && nx > 0) nx *= 1 - flattenPosX;
-
-    let x = nx * rx * taper;
-    let y = sy * ry;
-    let z = nz * rz * taper;
-
-    x += skewX * sy;
-    z += skewZ * sy;
-
-    z += curveZ * (sy * sy) + wrapZByX * (nx * nx);
-    x += curveX * (sy * sy);
-
-    pos.setXYZ(i, x, y, z);
-  }
-
-  geo.computeVertexNormals();
-  return geo;
-}
-
-/**
- * Mirror an asymmetrical geometry cleanly across X while preserving outward triangle winding.
- */
-function mirrorGeometryX(srcGeo) {
-  const geo = srcGeo.clone();
-  const pos = geo.attributes.position;
-  for (let i = 0; i < pos.count; i++) {
-    pos.setX(i, -pos.getX(i));
-  }
-  const idx = geo.getIndex();
-  if (idx) {
-    const arr = idx.array;
-    for (let i = 0; i < arr.length; i += 3) {
-      const tmp = arr[i + 1];
-      arr[i + 1] = arr[i + 2];
-      arr[i + 2] = tmp;
-    }
-    idx.needsUpdate = true;
-  }
-  pos.needsUpdate = true;
-  geo.computeVertexNormals();
-  return geo;
-}
+// Reusable scratch vectors for per-frame scapulohumeral clavicle assist (zero GC)
+const _armVec = new THREE.Vector3();
+const _tmpQuat = new THREE.Quaternion();
+const _invClavQuat = new THREE.Quaternion();
+const _tmpColor = new THREE.Color();
 
 export class AnatomicalViewer {
   constructor(containerEl, { theme = 'dark', onPhaseChange = null } = {}) {
@@ -706,10 +280,15 @@ export class AnatomicalViewer {
     this._hasInitializedCam = false;
     this._lastAspectBoost = 1.0;
 
-    // Procedural texture & muscle mesh tracking
+    // Asset & GPU resource tracking
     this._proceduralTextures = [];
-    this.muscleMeshes = [];
     this._handPoseSetThisFrame = { left: false, right: false };
+    this._modelLoaded = false;
+    this.bodyMesh = null;
+    this.shortsMesh = null;
+    this._pickPixels = null; // 256x256 Uint8Array (0=none, 1..16 = UV_MUSCLE_ORDER[id-1])
+    this._pickWidth = 256;
+    this._pickHeight = 256;
 
     // 3D Muscle Rank Showcase mode state + raycaster
     this.rankMode = false;
@@ -724,28 +303,43 @@ export class AnatomicalViewer {
     this._onPointerUp = null;
     this._onPointerMove = null;
 
+    // Shader uniforms for all 16 bilateral 2K UV masks (32 L/R independently controllable)
+    this._shaderUniforms = {
+      uMask0: { value: createPlaceholderTexture(0, 0, 0, 0) },
+      uMask1: { value: createPlaceholderTexture(0, 0, 0, 0) },
+      uMask2: { value: createPlaceholderTexture(0, 0, 0, 0) },
+      uMask3: { value: createPlaceholderTexture(0, 0, 0, 0) },
+      uDetail: { value: createPlaceholderTexture(255, 128, 0, 255) },
+      uLeftMode: { value: new Float32Array(16) },
+      uRightMode: { value: new Float32Array(16) },
+      uEffort: { value: 0.65 },
+      uIsLight: { value: this.theme === 'light' ? 1.0 : 0.0 },
+      uRankMode: { value: 0.0 },
+      uRankSelected: { value: -1.0 },
+      uRankPulse: { value: 0.5 },
+      uRankColors: { value: Array.from({ length: 16 }, () => new THREE.Vector3(0.4, 0.44, 0.52)) },
+    };
+
     // Build Studio PBR Three.js Core
     this._initRendererAndScene();
     this._initLights();
     this._initMaterials();
     this._buildStudioProps();
-    this._buildMannequinRig();
+    this._buildDummyRig(); // Safe synchronous rig placeholder until GLB finishes loading
     this._initControls();
+    this._loadRiggedMannequinAndMasks();
 
-    // Debounced rAF ResizeObserver (zero "ResizeObserver loop completed with undelivered notifications")
+    // Debounced rAF ResizeObserver
     this._resizeObserver = new ResizeObserver(() => {
       if (this.isDestroyed || this._resizeRafId !== null) return;
       this._resizeRafId = requestAnimationFrame(() => {
         this._resizeRafId = null;
-        if (!this.isDestroyed) {
-          this.resize();
-        }
+        if (!this.isDestroyed) this.resize();
       });
     });
     this._resizeObserver.observe(this.container);
     this.resize();
 
-    // Apply initial theme & default exercise
     this.setTheme(this.theme);
     this.setExercise({
       animId: 'decline_pushup',
@@ -764,7 +358,7 @@ export class AnatomicalViewer {
     const width = Math.max(1, this.container.clientWidth);
     const height = Math.max(1, this.container.clientHeight);
 
-    this.camera = new THREE.PerspectiveCamera(38, width / height, 0.08, 30);
+    this.camera = new THREE.PerspectiveCamera(36, width / height, 0.06, 30);
     this.camera.position.set(2.1, 1.2, 1.9);
 
     this.renderer = new THREE.WebGLRenderer({
@@ -779,9 +373,14 @@ export class AnatomicalViewer {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = THEME_PALETTES[this.theme].exposure;
 
-    // Studio IBL via RoomEnvironment + PMREMGenerator
+    // Dark studio radial gradient background texture (used in Dark Mode + Selective Bloom)
+    this._darkBgTex = createDarkStudioBgTexture();
+    this._proceduralTextures.push(this._darkBgTex);
+    this.scene.background = this.theme === 'dark' ? this._darkBgTex : null;
+
+    // Restrained studio PMREM environment so fill never washes out sculpted shadows
     this._pmremGenerator = new THREE.PMREMGenerator(this.renderer);
     this._pmremGenerator.compileEquirectangularShader();
     const roomEnv = new RoomEnvironment();
@@ -789,6 +388,18 @@ export class AnatomicalViewer {
     this.scene.environment = this._envRT.texture;
     this.scene.environmentIntensity = THEME_PALETTES[this.theme].envIntensity;
     roomEnv.dispose();
+
+    // Selective bloom composer for Dark Mode ONLY (threshold 1.05 > max gray body luminance -> zero body bloom!)
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(width, height),
+      0.36, // soft photographic glow on active emissive muscle & rim only
+      0.50,
+      1.05  // strictly above max satin-gray luminance
+    );
+    this.composer.addPass(this.bloomPass);
+    this.composer.addPass(new OutputPass());
 
     this.renderer.domElement.style.display = 'block';
     this.renderer.domElement.style.width = '100%';
@@ -806,87 +417,282 @@ export class AnatomicalViewer {
     this.hemiLight.position.set(0, 4.5, 0);
     this.scene.add(this.hemiLight);
 
-    // High-resolution 2048x2048 soft studio key light
+    // Upper front-side soft key light
     this.keyLight = new THREE.DirectionalLight(p.keyColor, p.keyIntensity);
-    this.keyLight.position.set(2.8, 4.9, 3.2);
+    this.keyLight.position.set(1.85, 3.55, 2.25);
     this.keyLight.castShadow = true;
-    this.keyLight.shadow.mapSize.set(2048, 2048);
+    this.keyLight.shadow.mapSize.set(1024, 1024);
     this.keyLight.shadow.camera.near = 0.5;
-    this.keyLight.shadow.camera.far = 12;
-    const d = 2.25;
+    this.keyLight.shadow.camera.far = 11;
+    const d = 2.1;
     this.keyLight.shadow.camera.left = -d;
     this.keyLight.shadow.camera.right = d;
     this.keyLight.shadow.camera.top = d;
     this.keyLight.shadow.camera.bottom = -d;
-    this.keyLight.shadow.bias = -0.00035;
-    this.keyLight.shadow.normalBias = 0.014;
-    this.keyLight.shadow.radius = 2.6;
+    this.keyLight.shadow.bias = -0.00045;
+    this.keyLight.shadow.normalBias = 0.012;
+    this.keyLight.shadow.radius = 4;
     this.scene.add(this.keyLight);
 
-    // Sculpting rim light from rear-left
-    this.rimLight = new THREE.DirectionalLight(p.rimColor, p.rimIntensity);
-    this.rimLight.position.set(-2.6, 2.9, -2.6);
-    this.scene.add(this.rimLight);
-
-    // Soft studio fill from front-left low
+    // Low gentle fill
     this.fillLight = new THREE.DirectionalLight(p.fillColor, p.fillIntensity);
-    this.fillLight.position.set(-2.4, 1.35, 2.3);
+    this.fillLight.position.set(-2.4, 1.3, 1.7);
     this.scene.add(this.fillLight);
+
+    // Neutral upper-back sculpting key
+    this.backKeyLight = new THREE.DirectionalLight(p.backKeyColor, p.backKeyIntensity);
+    this.backKeyLight.position.set(-1.35, 3.35, -2.05);
+    this.scene.add(this.backKeyLight);
+
+    // Cool rear-side rim lights grazing silhouette edges cleanly
+    this.rimLeftLight = new THREE.DirectionalLight(p.rimLeftColor, p.rimLeftIntensity);
+    this.rimLeftLight.position.set(-2.65, 2.25, -0.75);
+    this.scene.add(this.rimLeftLight);
+
+    this.rimRightLight = new THREE.DirectionalLight(p.rimRightColor, p.rimRightIntensity);
+    this.rimRightLight.position.set(2.65, 2.15, -0.75);
+    this.scene.add(this.rimRightLight);
   }
 
   _initMaterials() {
     const p = THEME_PALETTES[this.theme];
-
-    const muscleTex = createMuscleFiberTexture();
-    const clayTex = createClayMicroGrainTexture();
     const knurlTex = createKnurlTexture();
-    this._proceduralTextures.push(
-      muscleTex.bumpMap,
-      muscleTex.roughnessMap,
-      clayTex.roughnessMap,
-      clayTex.bumpMap,
-      knurlTex
-    );
+    this._proceduralTextures.push(knurlTex);
 
-    // Unified Museum Satin-Clay Body Material
-    this.bodyMat = new THREE.MeshStandardMaterial({
-      color: p.bodyColor,
-      roughness: 0.70,
-      roughnessMap: clayTex.roughnessMap,
-      bumpMap: clayTex.bumpMap,
-      bumpScale: 0.0020,
-      metalness: 0.03,
+    // Approved Gate 3 v5 Satin Medium-Light Gray Body Material + 16-Region Bilateral 2K UV Highlight Shader
+    this.bodyMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(p.bodyColor),
+      roughness: 0.45,
+      metalness: 0.04,
+      clearcoat: 0.05,
+      clearcoatRoughness: 0.58,
+      sheen: 0.14,
+      sheenRoughness: 0.68,
+      sheenColor: new THREE.Color(0xb8c8e2),
     });
 
-    // Seamless matching satin-clay joint material (zero doll-ball contrast!)
-    this.jointMat = new THREE.MeshStandardMaterial({
-      color: p.jointColor,
-      roughness: 0.71,
-      roughnessMap: clayTex.roughnessMap,
-      bumpMap: clayTex.bumpMap,
-      bumpScale: 0.0018,
-      metalness: 0.03,
-    });
+    const u = this._shaderUniforms;
+    this.bodyMat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, u);
 
-    // Individual striated anatomical material for each of the 22 muscle groups
-    this.muscleMaterials = {};
-    for (const id of ALL_MUSCLE_IDS) {
-      this.muscleMaterials[id] = new THREE.MeshStandardMaterial({
-        color: p.musclePrimary,
-        roughness: 0.44,
-        roughnessMap: muscleTex.roughnessMap,
-        bumpMap: muscleTex.bumpMap,
-        bumpScale: 0.022,
-        metalness: 0.04,
-        emissive: 0x000000,
-        emissiveIntensity: 0,
-      });
-    }
+      shader.vertexShader = shader.vertexShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           varying vec2 vMuscleUv;
+           varying float vBindSideX;`
+        )
+        .replace(
+          '#include <uv_vertex>',
+          `#include <uv_vertex>
+           vMuscleUv = uv;
+           vBindSideX = position.x;`
+        );
+
+      shader.fragmentShader = shader.fragmentShader
+        .replace(
+          '#include <common>',
+          `#include <common>
+           uniform sampler2D uMask0;
+           uniform sampler2D uMask1;
+           uniform sampler2D uMask2;
+           uniform sampler2D uMask3;
+           uniform sampler2D uDetail;
+           uniform float uLeftMode[16];
+           uniform float uRightMode[16];
+           uniform float uEffort;
+           uniform float uIsLight;
+           uniform float uRankMode;
+           uniform float uRankSelected;
+           uniform float uRankPulse;
+           uniform vec3 uRankColors[16];
+           varying vec2 vMuscleUv;
+           varying float vBindSideX;
+
+           // Evaluate combined (primaryMask, secondaryMask) at any UV coordinate for current L/R side
+           vec2 evalExerciseMasks(vec2 sampleUv, bool isLeft) {
+             vec4 m0 = texture2D(uMask0, sampleUv);
+             vec4 m1 = texture2D(uMask1, sampleUv);
+             vec4 m2 = texture2D(uMask2, sampleUv);
+             vec4 m3 = texture2D(uMask3, sampleUv);
+
+             float vals[16];
+             vals[0]  = m0.r; vals[1]  = m0.g; vals[2]  = m0.b; vals[3]  = m0.a;
+             vals[4]  = m1.r; vals[5]  = m1.g; vals[6]  = m1.b; vals[7]  = m1.a;
+             vals[8]  = m2.r; vals[9]  = m2.g; vals[10] = m2.b; vals[11] = m2.a;
+             vals[12] = m3.r; vals[13] = m3.g; vals[14] = m3.b; vals[15] = m3.a;
+
+             float pSum = 0.0;
+             float sSum = 0.0;
+             for (int i = 0; i < 16; i++) {
+               float mode = isLeft ? uLeftMode[i] : uRightMode[i];
+               if (mode > 1.5) {
+                 pSum += vals[i];
+               } else if (mode > 0.5) {
+                 sSum += vals[i];
+               }
+             }
+             return vec2(clamp(pSum, 0.0, 1.0), clamp(sSum, 0.0, 1.0));
+           }
+
+           // Smooth outer primary glow halo sampled in a clean 8-tap ring around UV
+           float evalOuterPrimaryHalo(vec2 centerUv, bool isLeft) {
+             float r1 = 0.0042;
+             float r2 = 0.0092;
+             float h = 0.0;
+             h = max(h, evalExerciseMasks(centerUv + vec2( r1,  0.0), isLeft).x);
+             h = max(h, evalExerciseMasks(centerUv + vec2(-r1,  0.0), isLeft).x);
+             h = max(h, evalExerciseMasks(centerUv + vec2( 0.0,  r1), isLeft).x);
+             h = max(h, evalExerciseMasks(centerUv + vec2( 0.0, -r1), isLeft).x);
+             float d1 = r1 * 0.707;
+             h = max(h, evalExerciseMasks(centerUv + vec2( d1,  d1), isLeft).x);
+             h = max(h, evalExerciseMasks(centerUv + vec2(-d1,  d1), isLeft).x);
+             h = max(h, evalExerciseMasks(centerUv + vec2( d1, -d1), isLeft).x);
+             h = max(h, evalExerciseMasks(centerUv + vec2(-d1, -d1), isLeft).x);
+
+             float h2 = 0.0;
+             h2 = max(h2, evalExerciseMasks(centerUv + vec2( r2,  0.0), isLeft).x);
+             h2 = max(h2, evalExerciseMasks(centerUv + vec2(-r2,  0.0), isLeft).x);
+             h2 = max(h2, evalExerciseMasks(centerUv + vec2( 0.0,  r2), isLeft).x);
+             h2 = max(h2, evalExerciseMasks(centerUv + vec2( 0.0, -r2), isLeft).x);
+             return clamp(h * 0.72 + h2 * 0.42, 0.0, 1.0);
+           }`
+        )
+        .replace(
+          '#include <color_fragment>',
+          `#include <color_fragment>
+           vec3 detSamp = texture2D(uDetail, vMuscleUv).rgb;
+           float bodyAO = detSamp.r;
+           float mFiber = detSamp.g;
+           float mCore  = detSamp.b;
+
+           // Apply real 2K geometry-derived cavity AO to the satin-gray mannequin
+           diffuseColor.rgb *= mix(1.0, bodyAO, 0.88);
+
+           bool isLeftSide = (vBindSideX >= 0.0);
+           float activePrimary = 0.0;
+           float activeSecondary = 0.0;
+           float rankBestMask = 0.0;
+           int rankBestIdx = -1;
+           vec3 rankBestColor = vec3(0.4, 0.44, 0.52);
+
+           if (uRankMode > 0.5) {
+             vec4 m0 = texture2D(uMask0, vMuscleUv);
+             vec4 m1 = texture2D(uMask1, vMuscleUv);
+             vec4 m2 = texture2D(uMask2, vMuscleUv);
+             vec4 m3 = texture2D(uMask3, vMuscleUv);
+             float vals[16];
+             vals[0]  = m0.r; vals[1]  = m0.g; vals[2]  = m0.b; vals[3]  = m0.a;
+             vals[4]  = m1.r; vals[5]  = m1.g; vals[6]  = m1.b; vals[7]  = m1.a;
+             vals[8]  = m2.r; vals[9]  = m2.g; vals[10] = m2.b; vals[11] = m2.a;
+             vals[12] = m3.r; vals[13] = m3.g; vals[14] = m3.b; vals[15] = m3.a;
+
+             vec3 blendedCol = vec3(0.0);
+             float totalW = 0.0;
+             for (int i = 0; i < 16; i++) {
+               if (vals[i] > 0.02) {
+                 blendedCol += uRankColors[i] * vals[i];
+                 totalW += vals[i];
+                 if (vals[i] > rankBestMask) {
+                   rankBestMask = vals[i];
+                   rankBestIdx = i;
+                   rankBestColor = uRankColors[i];
+                 }
+               }
+             }
+             if (totalW > 0.02) {
+               vec3 rCol = (blendedCol / totalW) * mix(0.84, 1.15, mFiber) * mix(1.0, bodyAO, 0.72);
+               diffuseColor.rgb = mix(diffuseColor.rgb, rCol, clamp(totalW, 0.0, 1.0));
+             }
+           } else {
+             vec2 ms = evalExerciseMasks(vMuscleUv, isLeftSide);
+             activePrimary = ms.x;
+             activeSecondary = ms.y * (1.0 - activePrimary);
+
+             // Primary: Approved Gate 3 v5 deep red-orange edges -> warm orange-yellow belly center!
+             vec3 colDeepEdge = vec3(0.42, 0.012, 0.002);
+             vec3 colMidRed   = vec3(0.86, 0.072, 0.005);
+             vec3 colWarmCore = vec3(1.00, 0.285, 0.016);
+             float coreMix = clamp(mCore * 1.15 + (mFiber - 0.5) * 0.22, 0.0, 1.0);
+             vec3 primCol = mix(colDeepEdge, colMidRed, smoothstep(0.0, 0.48, coreMix));
+             primCol = mix(primCol, colWarmCore, smoothstep(0.42, 1.0, coreMix));
+             primCol *= mix(0.80, 1.16, mFiber) * mix(1.0, bodyAO, 0.72);
+
+             // Secondary: Softer warm coral-terracotta (clear visual hierarchy vs primary!)
+             vec3 secCol = mix(vec3(0.48, 0.09, 0.04), vec3(0.76, 0.20, 0.08), coreMix);
+             secCol *= mix(0.86, 1.12, mFiber) * mix(1.0, bodyAO, 0.78);
+
+             diffuseColor.rgb = mix(diffuseColor.rgb, secCol, activeSecondary * 0.82);
+             diffuseColor.rgb = mix(diffuseColor.rgb, primCol, activePrimary);
+           }`
+        )
+        .replace(
+          '#include <roughnessmap_fragment>',
+          `#include <roughnessmap_fragment>
+           roughnessFactor = mix(roughnessFactor, 0.54, max(activePrimary, activeSecondary * 0.5));`
+        )
+        .replace(
+          '#include <emissivemap_fragment>',
+          `#include <emissivemap_fragment>
+           if (uRankMode > 0.5) {
+             if (rankBestIdx >= 0 && rankBestMask > 0.05) {
+               vec3 rc = rankBestColor;
+               bool isSel = (abs(float(rankBestIdx) - uRankSelected) < 0.25);
+               float selRim = smoothstep(0.10, 0.46, rankBestMask) * (1.0 - smoothstep(0.48, 0.85, rankBestMask));
+               float emStr = isSel ? (0.36 + 0.34 * uRankPulse) : 0.16;
+               totalEmissiveRadiance += rc * rankBestMask * emStr * mix(0.88, 1.14, mFiber);
+               if (isSel) {
+                 totalEmissiveRadiance += (rc * 1.4 + vec3(0.65, 0.85, 1.25)) * selRim * (0.65 + 0.45 * uRankPulse);
+               }
+             }
+           } else {
+             float dyn = 0.70 + 0.30 * uEffort;
+             float bloomScale = mix(1.0, 0.48, uIsLight);
+
+             // Primary warm internal glow
+             if (activePrimary > 0.01) {
+               vec3 warmGlow = mix(vec3(0.55, 0.022, 0.003), vec3(1.22, 0.260, 0.015), mCore);
+               totalEmissiveRadiance += warmGlow * activePrimary * (0.14 + 0.62 * mCore) * mix(0.84, 1.16, mFiber) * 0.66 * dyn * bloomScale;
+
+               // Thin bright rim right on the primary muscle border
+               float thinRim = smoothstep(0.10, 0.44, activePrimary) * (1.0 - smoothstep(0.46, 0.80, activePrimary));
+               totalEmissiveRadiance += vec3(0.95, 1.55, 2.55) * thinRim * 0.78 * dyn * bloomScale;
+             }
+
+             // Soft blue-violet outer glow strictly OUTSIDE active primary border (Dark Mode signature polish!)
+             if (uIsLight < 0.5 && activePrimary < 0.75) {
+               float outerH = evalOuterPrimaryHalo(vMuscleUv, isLeftSide);
+               float outsideOnly = outerH * (1.0 - smoothstep(0.12, 0.52, activePrimary));
+               if (outsideOnly > 0.01) {
+                 vec3 bvGlow = mix(vec3(0.20, 0.44, 1.85), vec3(0.58, 0.26, 1.75), 0.42);
+                 totalEmissiveRadiance += bvGlow * pow(outsideOnly, 1.25) * 0.88 * dyn;
+               }
+             }
+
+             // Secondary subtle warm glow (no blue rim)
+             if (activeSecondary > 0.01) {
+               totalEmissiveRadiance += vec3(0.75, 0.14, 0.04) * activeSecondary * (0.14 + 0.28 * mCore) * 0.45 * dyn * bloomScale;
+             }
+           }`
+        );
+    };
+
+    // Separate Matte-Black Athletic Shorts Material (turns subtly smoky-translucent ONLY when glutes are active!)
+    this.shortsMat = new THREE.MeshPhysicalMaterial({
+      color: new THREE.Color(p.shortsColor),
+      roughness: 0.76,
+      metalness: 0.03,
+      sheen: 0.22,
+      sheenRoughness: 0.70,
+      sheenColor: new THREE.Color(0x2d3444),
+      transparent: false,
+      opacity: 1.0,
+    });
 
     // Studio & High-Grade PBR Prop Materials
     this.floorMat = new THREE.MeshStandardMaterial({
       color: p.floorColor,
-      roughness: 0.86,
+      roughness: 0.88,
       metalness: 0.04,
       transparent: true,
       opacity: p.floorOpacity,
@@ -894,70 +700,56 @@ export class AnatomicalViewer {
     this.floorRingMat = new THREE.MeshBasicMaterial({
       color: p.floorRingColor,
       transparent: true,
-      opacity: 0.34,
+      opacity: 0.28,
       side: THREE.DoubleSide,
     });
     this.propDarkMat = new THREE.MeshStandardMaterial({
       color: p.propDark,
-      roughness: 0.42,
-      metalness: 0.48,
+      roughness: 0.44,
+      metalness: 0.52,
     });
     this.propMetalMat = new THREE.MeshStandardMaterial({
       color: p.propMetal,
       roughness: 0.24,
       metalness: 0.86,
       bumpMap: knurlTex,
-      bumpScale: 0.0035,
+      bumpScale: 0.003,
     });
     this.propChromeMat = new THREE.MeshStandardMaterial({
       color: 0xcbd5e1,
-      roughness: 0.16,
-      metalness: 0.94,
+      roughness: 0.18,
+      metalness: 0.92,
     });
     this.propPadMat = new THREE.MeshStandardMaterial({
       color: p.propPad,
-      roughness: 0.72,
-      roughnessMap: clayTex.roughnessMap,
-      bumpMap: clayTex.bumpMap,
-      bumpScale: 0.003,
-      metalness: 0.05,
+      roughness: 0.76,
+      metalness: 0.04,
     });
     this.propRubberTreadMat = new THREE.MeshStandardMaterial({
       color: p.propPad,
-      roughness: 0.82,
+      roughness: 0.84,
       bumpMap: knurlTex,
-      bumpScale: 0.006,
+      bumpScale: 0.005,
       metalness: 0.04,
     });
     this.propWoodMat = new THREE.MeshStandardMaterial({
       color: p.propWood,
-      roughness: 0.64,
-      roughnessMap: clayTex.roughnessMap,
+      roughness: 0.66,
       metalness: 0.04,
     });
     this.propBandMat = new THREE.MeshStandardMaterial({
       color: p.propBand,
       roughness: 0.78,
-      roughnessMap: clayTex.roughnessMap,
-      bumpMap: clayTex.bumpMap,
-      bumpScale: 0.0022,
       metalness: 0.04,
     });
     this.matExerciseMat = new THREE.MeshStandardMaterial({
       color: p.matColor,
-      roughness: 0.86,
-      bumpMap: clayTex.bumpMap,
-      bumpScale: 0.003,
+      roughness: 0.88,
       metalness: 0.03,
     });
-
-    // Solid Architectural Studio Wall Material (opacity 0.90 + warm plaster / matte slate)
     this.wallMat = new THREE.MeshStandardMaterial({
       color: p.wallColor,
       roughness: 0.84,
-      roughnessMap: clayTex.roughnessMap,
-      bumpMap: clayTex.bumpMap,
-      bumpScale: 0.0035,
       metalness: 0.02,
       transparent: true,
       opacity: p.wallOpacity,
@@ -973,7 +765,7 @@ export class AnatomicalViewer {
   _buildStudioProps() {
     this.props = {};
 
-    // 1. Studio Floor Disc + Architectural Rings + Soft Contact Shadow Catcher
+    // 1. Studio Floor Disc + Rings + Soft Grounded Contact Shadow Catcher
     const floorGroup = new THREE.Group();
     const floorDisc = new THREE.Mesh(new THREE.CircleGeometry(3.25, 72), this.floorMat);
     floorDisc.rotation.x = -Math.PI / 2;
@@ -982,7 +774,7 @@ export class AnatomicalViewer {
 
     const shadowCatcher = new THREE.Mesh(
       new THREE.CircleGeometry(3.2, 56),
-      new THREE.ShadowMaterial({ opacity: 0.26 })
+      new THREE.ShadowMaterial({ opacity: THEME_PALETTES[this.theme].shadowOpacity })
     );
     shadowCatcher.rotation.x = -Math.PI / 2;
     shadowCatcher.position.y = 0.001;
@@ -1051,13 +843,10 @@ export class AnatomicalViewer {
     this.scene.add(bench);
     this.props.bench = bench;
 
-    // 4. High Pull-Up Bar (bar at y = 2.22)
+    // 4. High Pull-Up Bar (y = 2.22)
     const pullupBar = new THREE.Group();
     const highY = RIG_DIMS.BAR_HIGH_Y;
-    const crossbar = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.019, 0.019, 1.46, 22),
-      this.propMetalMat
-    );
+    const crossbar = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 1.46, 22), this.propMetalMat);
     crossbar.rotation.z = Math.PI / 2;
     crossbar.position.set(0, highY, 0);
     crossbar.castShadow = true;
@@ -1086,13 +875,10 @@ export class AnatomicalViewer {
     this.scene.add(pullupBar);
     this.props.pullupBar = pullupBar;
 
-    // 5. Low Bar (waist-height horizontal bar at y = 0.92 for Inverted Rows)
+    // 5. Low Bar (y = 0.92 for Inverted Rows)
     const lowBar = new THREE.Group();
     const lowY = RIG_DIMS.BAR_LOW_Y;
-    const lowCross = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.019, 0.019, 1.38, 22),
-      this.propMetalMat
-    );
+    const lowCross = new THREE.Mesh(new THREE.CylinderGeometry(0.019, 0.019, 1.38, 22), this.propMetalMat);
     lowCross.rotation.z = Math.PI / 2;
     lowCross.position.set(0, lowY, 0);
     lowCross.castShadow = true;
@@ -1120,7 +906,7 @@ export class AnatomicalViewer {
     this.scene.add(lowBar);
     this.props.lowBar = lowBar;
 
-    // 6. Parallel Dip Bars (parallel handles at x = ±0.29, y = 1.22)
+    // 6. Parallel Dip Bars
     const dipBars = new THREE.Group();
     const dipY = RIG_DIMS.DIP_BAR_Y;
     const dipX = RIG_DIMS.DIP_BAR_X;
@@ -1142,7 +928,6 @@ export class AnatomicalViewer {
         cap.position.set(x, dipY, zCap);
         dipBars.add(cap);
       }
-
       for (const zOff of [-0.30, 0.40]) {
         const post = new THREE.Mesh(dipPostGeo, this.propDarkMat);
         post.position.set(x, dipY / 2, zOff);
@@ -1162,19 +947,15 @@ export class AnatomicalViewer {
     this.scene.add(dipBars);
     this.props.dipBars = dipBars;
 
-    // 7. Solid Architectural Studio Wall (front face flush at z = RIG_DIMS.WALL_FRONT_Z = -0.40)
+    // 7. Architectural Studio Wall
     const wallGroup = new THREE.Group();
-    const wallW = 2.04;
-    const wallH = 2.22;
-    const wallD = 0.08;
-
+    const wallW = 2.04, wallH = 2.22, wallD = 0.08;
     const wallPanel = new THREE.Mesh(new THREE.BoxGeometry(wallW, wallH, wallD), this.wallMat);
     wallPanel.position.set(0, wallH / 2, 0);
     wallPanel.castShadow = true;
     wallPanel.receiveShadow = true;
     wallGroup.add(wallPanel);
 
-    // Subtle vertical architectural pilasters & top cornice framing the wall cleanly
     const pilasterGeo = new THREE.BoxGeometry(0.052, wallH + 0.02, wallD + 0.022);
     for (const sx of [-1, 1]) {
       const pilaster = new THREE.Mesh(pilasterGeo, this.wallFrameMat);
@@ -1183,21 +964,11 @@ export class AnatomicalViewer {
       pilaster.receiveShadow = true;
       wallGroup.add(pilaster);
     }
-
-    const topCornice = new THREE.Mesh(
-      new THREE.BoxGeometry(wallW + 0.12, 0.045, wallD + 0.026),
-      this.wallFrameMat
-    );
+    const topCornice = new THREE.Mesh(new THREE.BoxGeometry(wallW + 0.12, 0.045, wallD + 0.026), this.wallFrameMat);
     topCornice.position.set(0, wallH + 0.022, 0);
-    topCornice.castShadow = true;
     wallGroup.add(topCornice);
-
-    const wallBaseboard = new THREE.Mesh(
-      new THREE.BoxGeometry(wallW + 0.10, 0.055, wallD + 0.018),
-      this.wallFrameMat
-    );
+    const wallBaseboard = new THREE.Mesh(new THREE.BoxGeometry(wallW + 0.10, 0.055, wallD + 0.018), this.wallFrameMat);
     wallBaseboard.position.set(0, 0.0275, 0);
-    wallBaseboard.receiveShadow = true;
     wallGroup.add(wallBaseboard);
 
     wallGroup.position.set(0, 0, RIG_DIMS.WALL_FRONT_Z - wallD / 2);
@@ -1205,7 +976,7 @@ export class AnatomicalViewer {
     this.scene.add(wallGroup);
     this.props.wall = wallGroup;
 
-    // 8. Architectural Doorway Frame Post (default x = -0.52, inner grip rail at x = -0.474)
+    // 8. Doorway Frame Post (for leaning single-arm lateral raises)
     const doorPost = new THREE.Group();
     const postH = 2.16;
     const jambBody = new THREE.Mesh(new THREE.BoxGeometry(0.082, postH, 0.115), this.propDarkMat);
@@ -1218,10 +989,7 @@ export class AnatomicalViewer {
     jambTrim.position.set(-0.044, postH / 2, 0);
     doorPost.add(jambTrim);
 
-    const gripRail = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.016, 0.016, 1.10, 18),
-      this.propMetalMat
-    );
+    const gripRail = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 1.10, 18), this.propMetalMat);
     gripRail.position.set(0.046, 1.18, 0.015);
     gripRail.castShadow = true;
     doorPost.add(gripRail);
@@ -1232,14 +1000,11 @@ export class AnatomicalViewer {
       br.position.set(0.032, by, 0.015);
       doorPost.add(br);
     }
-
     const lintelStub = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.068, 0.118), this.propDarkMat);
     lintelStub.position.set(0.12, postH + 0.034, 0);
     doorPost.add(lintelStub);
-
     const postBase = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.026, 0.34), this.propDarkMat);
     postBase.position.set(0, 0.013, 0);
-    postBase.receiveShadow = true;
     doorPost.add(postBase);
 
     doorPost.position.set(-0.52, 0, 0);
@@ -1247,7 +1012,7 @@ export class AnatomicalViewer {
     this.scene.add(doorPost);
     this.props.doorPost = doorPost;
 
-    // 9. Ergonomic Padded Chair Backrest (Seated Single-Arm Overhead Triceps Extension)
+    // 9. Padded Chair Backrest
     const chairBack = new THREE.Group();
     const backCushion = new THREE.Mesh(new THREE.BoxGeometry(0.37, 0.50, 0.056), this.propPadMat);
     backCushion.position.set(0, 0.74, 0.018);
@@ -1256,13 +1021,9 @@ export class AnatomicalViewer {
     backCushion.receiveShadow = true;
     chairBack.add(backCushion);
 
-    const topBolster = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.028, 0.028, 0.37, 16),
-      this.propPadMat
-    );
+    const topBolster = new THREE.Mesh(new THREE.CylinderGeometry(0.028, 0.028, 0.37, 16), this.propPadMat);
     topBolster.rotation.z = Math.PI / 2;
     topBolster.position.set(0, 0.99, 0.006);
-    topBolster.castShadow = true;
     chairBack.add(topBolster);
 
     const backPlate = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.46, 0.018), this.propDarkMat);
@@ -1275,13 +1036,8 @@ export class AnatomicalViewer {
     spinePost.castShadow = true;
     chairBack.add(spinePost);
 
-    const spineBracket = new THREE.Mesh(new THREE.BoxGeometry(0.064, 0.042, 0.072), this.propChromeMat);
-    spineBracket.position.set(0, 0.56, -0.026);
-    chairBack.add(spineBracket);
-
     const chairFoot = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.026, 0.20), this.propDarkMat);
     chairFoot.position.set(0, 0.013, -0.05);
-    chairFoot.receiveShadow = true;
     chairBack.add(chairFoot);
 
     chairBack.position.set(0, 0, -0.22);
@@ -1289,7 +1045,7 @@ export class AnatomicalViewer {
     this.scene.add(chairBack);
     this.props.chairBack = chairBack;
 
-    // 10. Low 10cm Aerobic / Plyo Step Block (for Low Step-Downs; top flush at y = 0.10m)
+    // 10. Low 10cm Step Block
     const lowStep = new THREE.Group();
     const stepH = 0.10;
     const riserBody = new THREE.Mesh(new THREE.BoxGeometry(0.56, stepH - 0.016, 0.38), this.propWoodMat);
@@ -1298,63 +1054,41 @@ export class AnatomicalViewer {
     riserBody.receiveShadow = true;
     lowStep.add(riserBody);
 
-    const treadTop = new THREE.Mesh(
-      new THREE.BoxGeometry(0.54, 0.016, 0.36),
-      this.propRubberTreadMat
-    );
+    const treadTop = new THREE.Mesh(new THREE.BoxGeometry(0.54, 0.016, 0.36), this.propRubberTreadMat);
     treadTop.position.set(0, stepH - 0.008, 0);
-    treadTop.castShadow = true;
     treadTop.receiveShadow = true;
     lowStep.add(treadTop);
 
     const stepBaseTrim = new THREE.Mesh(new THREE.BoxGeometry(0.575, 0.014, 0.395), this.propDarkMat);
     stepBaseTrim.position.set(0, 0.007, 0);
-    stepBaseTrim.receiveShadow = true;
     lowStep.add(stepBaseTrim);
 
-    lowStep.position.set(0, 0, 0);
     lowStep.visible = false;
     this.scene.add(lowStep);
     this.props.lowStep = lowStep;
 
-    // 11. Dynamic 3D Resistance Band (for Band Face Pulls; stretches dynamically from anchor to both hands)
+    // 11. Dynamic Resistance Band
     const band = new THREE.Group();
-
     const anchorMesh = new THREE.Group();
-    const anchorRing = new THREE.Mesh(
-      new THREE.TorusGeometry(0.026, 0.008, 12, 22),
-      this.propDarkMat
-    );
+    const anchorRing = new THREE.Mesh(new THREE.TorusGeometry(0.026, 0.008, 12, 22), this.propDarkMat);
     anchorRing.rotation.x = Math.PI / 2;
-    anchorRing.castShadow = true;
     anchorMesh.add(anchorRing);
-
-    const anchorKnot = new THREE.Mesh(
-      new THREE.SphereGeometry(0.014, 12, 10),
-      this.propBandMat
-    );
-    anchorKnot.castShadow = true;
+    const anchorKnot = new THREE.Mesh(new THREE.SphereGeometry(0.014, 12, 10), this.propBandMat);
     anchorMesh.add(anchorKnot);
     band.add(anchorMesh);
 
     const strandGeo = new THREE.CylinderGeometry(0.0085, 0.0085, 1.0, 10);
     const leftStrand = new THREE.Mesh(strandGeo, this.propBandMat);
-    leftStrand.castShadow = true;
-    band.add(leftStrand);
-
     const rightStrand = new THREE.Mesh(strandGeo, this.propBandMat);
+    leftStrand.castShadow = true;
     rightStrand.castShadow = true;
-    band.add(rightStrand);
+    band.add(leftStrand, rightStrand);
 
     const makeBandHandle = () => {
       const h = new THREE.Group();
-      const grip = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.0145, 0.0145, 0.112, 14),
-        this.propPadMat
-      );
+      const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.0145, 0.0145, 0.112, 14), this.propPadMat);
       grip.castShadow = true;
       h.add(grip);
-
       const capGeo = new THREE.CylinderGeometry(0.016, 0.016, 0.012, 12);
       for (const s of [-1, 1]) {
         const cap = new THREE.Mesh(capGeo, this.propDarkMat);
@@ -1363,13 +1097,10 @@ export class AnatomicalViewer {
       }
       return h;
     };
-
     const leftHandle = makeBandHandle();
     const rightHandle = makeBandHandle();
-    band.add(leftHandle);
-    band.add(rightHandle);
+    band.add(leftHandle, rightHandle);
 
-    // Zero-allocation scratch math for per-frame dynamic band stretching
     const _bandUp = new THREE.Vector3(0, 1, 0);
     const _bandDir = new THREE.Vector3();
     const _bandMid = new THREE.Vector3();
@@ -1389,13 +1120,9 @@ export class AnatomicalViewer {
         strandMesh.visible = true;
 
         handleMesh.position.copy(handVec);
-        // Align handle cleanly orthogonal to band tension in vertical grip plane
         _bandHandleAxis.set(0, 1, 0).addScaledVector(_bandDir, -_bandDir.y);
-        if (_bandHandleAxis.lengthSq() < 1e-4) {
-          _bandHandleAxis.set(1, 0, 0);
-        } else {
-          _bandHandleAxis.normalize();
-        }
+        if (_bandHandleAxis.lengthSq() < 1e-4) _bandHandleAxis.set(1, 0, 0);
+        else _bandHandleAxis.normalize();
         _bandQuat.setFromUnitVectors(_bandUp, _bandHandleAxis);
         handleMesh.quaternion.copy(_bandQuat);
         handleMesh.visible = true;
@@ -1405,1013 +1132,223 @@ export class AnatomicalViewer {
       }
     };
 
-    band.anchorMesh = anchorMesh;
-    band.leftStrand = leftStrand;
-    band.rightStrand = rightStrand;
-    band.leftHandle = leftHandle;
-    band.rightHandle = rightHandle;
-
     band.updateStrands = (anchorWorldVec3, leftHandWorldVec3, rightHandWorldVec3) => {
       anchorMesh.position.copy(anchorWorldVec3);
       positionStrand(leftStrand, leftHandle, anchorWorldVec3, leftHandWorldVec3);
       positionStrand(rightStrand, rightHandle, anchorWorldVec3, rightHandWorldVec3);
     };
-
     band.visible = false;
     this.scene.add(band);
     this.props.band = band;
+
+    // 12. Realistic Stacked-Plate Dumbbells (handle along local Y to match exerciseAnimations.js!)
+    this.props.leftDumbbell = this._createDumbbellMesh();
+    this.props.rightDumbbell = this._createDumbbellMesh();
   }
 
   _createDumbbellMesh() {
     const db = new THREE.Group();
     const handle = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.0145, 0.0145, 0.142, 18),
-      this.propMetalMat
+      new THREE.CylinderGeometry(0.015, 0.015, 0.28, 20),
+      this.propChromeMat
     );
     handle.castShadow = true;
     db.add(handle);
 
-    const plateGeo = new THREE.CylinderGeometry(0.056, 0.058, 0.044, 6);
-    const bevelGeo = new THREE.CylinderGeometry(0.046, 0.056, 0.010, 6);
-    const collarGeo = new THREE.CylinderGeometry(0.025, 0.025, 0.016, 16);
-    const capGeo = new THREE.CylinderGeometry(0.018, 0.018, 0.006, 14);
-
+    const plateSpecs = [
+      { y: 0.078, r: 0.078, t: 0.022, mat: this.propDarkMat },
+      { y: 0.103, r: 0.064, t: 0.018, mat: this.propDarkMat },
+      { y: 0.123, r: 0.028, t: 0.016, mat: this.propChromeMat },
+    ];
     for (const s of [-1, 1]) {
-      const plate = new THREE.Mesh(plateGeo, this.propDarkMat);
-      plate.position.set(0, s * 0.094, 0);
-      plate.castShadow = true;
-      db.add(plate);
-
-      const bevel = new THREE.Mesh(bevelGeo, this.propDarkMat);
-      bevel.position.set(0, s * 0.120, 0);
-      if (s < 0) bevel.rotation.x = Math.PI;
-      db.add(bevel);
-
-      const collar = new THREE.Mesh(collarGeo, this.propChromeMat);
-      collar.position.set(0, s * 0.065, 0);
-      db.add(collar);
-
-      const endCap = new THREE.Mesh(capGeo, this.propChromeMat);
-      endCap.position.set(0, s * 0.125, 0);
-      db.add(endCap);
+      for (const ps of plateSpecs) {
+        const plate = new THREE.Mesh(new THREE.CylinderGeometry(ps.r, ps.r, ps.t, 26), ps.mat);
+        plate.position.y = s * ps.y;
+        plate.castShadow = true;
+        plate.receiveShadow = true;
+        db.add(plate);
+      }
     }
-
     db.visible = false;
     return db;
   }
 
-  _buildMannequinRig() {
-    const rig = {};
-    const allJoints = [];
-    this.muscleMeshes = [];
-
-    const makeJoint = (name, parent, x = 0, y = 0, z = 0) => {
+  _buildDummyRig() {
+    const rig = { root: new THREE.Group(), allJoints: [] };
+    for (const name of ALL_BONE_NAMES) {
       const g = new THREE.Group();
       g.name = name;
-      g.position.set(x, y, z);
-      g.userData.restPos = new THREE.Vector3(x, y, z);
-      parent.add(g);
-      allJoints.push(g);
-      return g;
-    };
-
-    const addBodyMesh = (
-      parent,
-      geo,
-      mat,
-      px = 0,
-      py = 0,
-      pz = 0,
-      rx = 0,
-      ry = 0,
-      rz = 0,
-      sx = 1,
-      sy = 1,
-      sz = 1
-    ) => {
-      const m = new THREE.Mesh(geo, mat);
-      m.position.set(px, py, pz);
-      m.rotation.set(rx, ry, rz);
-      m.scale.set(sx, sy, sz);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      parent.add(m);
-      return m;
-    };
-
-    /**
-     * Adds an active-only anatomical muscle mesh tagged with both muscleId and
-     * anatomical side ('left' | 'right' | 'center') for clean unilateral highlighting.
-     */
-    const addMuscle = (muscleId, side, parent, geo, px, py, pz, rx = 0, ry = 0, rz = 0) => {
-      const m = new THREE.Mesh(geo, this.muscleMaterials[muscleId]);
-      m.position.set(px, py, pz);
-      m.rotation.set(rx, ry, rz);
-      m.castShadow = true;
-      m.receiveShadow = true;
-      m.visible = false; // Hidden when inactive so body reads as unified smooth satin-clay!
-      m.userData.muscleId = muscleId;
-      m.userData.side = side;
-      parent.add(m);
-      this.muscleMeshes.push(m);
-      return m;
-    };
-
-    // ==================== HIERARCHICAL SKELETAL RIG (Exact RIG_DIMS) ====================
-    rig.root = makeJoint('root', this.scene, 0, 0, 0);
-    rig.pelvis = makeJoint('pelvis', rig.root, 0, RIG_DIMS.PELVIS_STAND_Y, 0);
-    rig.spineLower = makeJoint('spineLower', rig.pelvis, 0, 0.06, 0);
-    rig.spineUpper = makeJoint('spineUpper', rig.spineLower, 0, 0.14, 0);
-    rig.chest = makeJoint('chest', rig.spineUpper, 0, 0.17, 0);
-    rig.neck = makeJoint('neck', rig.chest, 0, 0.16, 0);
-    rig.head = makeJoint('head', rig.neck, 0, 0.10, 0);
-
-    // Arms (Left = +X, Right = -X)
-    rig.leftShoulder = makeJoint('leftShoulder', rig.chest, 0.205, 0.115, 0);
-    rig.leftElbow = makeJoint('leftElbow', rig.leftShoulder, 0, -RIG_DIMS.UPPER_ARM, 0);
-    rig.leftHand = makeJoint('leftHand', rig.leftElbow, 0, -RIG_DIMS.FOREARM, 0);
-
-    rig.rightShoulder = makeJoint('rightShoulder', rig.chest, -0.205, 0.115, 0);
-    rig.rightElbow = makeJoint('rightElbow', rig.rightShoulder, 0, -RIG_DIMS.UPPER_ARM, 0);
-    rig.rightHand = makeJoint('rightHand', rig.rightElbow, 0, -RIG_DIMS.FOREARM, 0);
-
-    // Legs (Left = +X, Right = -X)
-    rig.leftHip = makeJoint('leftHip', rig.pelvis, 0.098, -0.02, 0);
-    rig.leftKnee = makeJoint('leftKnee', rig.leftHip, 0, -RIG_DIMS.THIGH, 0);
-    rig.leftFoot = makeJoint('leftFoot', rig.leftKnee, 0, -RIG_DIMS.SHIN, 0);
-    rig.leftToes = makeJoint('leftToes', rig.leftFoot, 0, -0.048, 0.106);
-
-    rig.rightHip = makeJoint('rightHip', rig.pelvis, -0.098, -0.02, 0);
-    rig.rightKnee = makeJoint('rightKnee', rig.rightHip, 0, -RIG_DIMS.THIGH, 0);
-    rig.rightFoot = makeJoint('rightFoot', rig.rightKnee, 0, -RIG_DIMS.SHIN, 0);
-    rig.rightToes = makeJoint('rightToes', rig.rightFoot, 0, -0.048, 0.106);
-
-    rig.allJoints = allJoints;
-
-    // ==================== 1. UNIFIED SMOOTH SATIN-CLAY ATHLETIC TORSO ====================
-
-    // Pelvis: sculpted iliac crest + built-in smooth athletic gluteal contour
-    const pelvisGeo = createAnatomicalSectionGeo([
-      { y: -0.105, rx: 0.030, rz: 0.038, zOffset: -0.008 },
-      { y: -0.075, rx: 0.108, rz: 0.086, zOffset: -0.010, frontFlat: 0.10, backGroove: 0.018, gluteCurve: 0.016 },
-      { y: -0.025, rx: 0.146, rz: 0.102, zOffset: -0.006, frontFlat: 0.09, backGroove: 0.018, gluteCurve: 0.022, squareness: 0.20 },
-      { y: 0.032, rx: 0.148, rz: 0.100, zOffset: 0.000, frontFlat: 0.08, backGroove: 0.015, gluteCurve: 0.010, squareness: 0.24 },
-      { y: 0.074, rx: 0.132, rz: 0.095, zOffset: 0.002, frontFlat: 0.07, backGroove: 0.012, squareness: 0.18 },
-      { y: 0.098, rx: 0.118, rz: 0.088, zOffset: 0.002 },
-    ], 36);
-    addBodyMesh(rig.pelvis, pelvisGeo, this.bodyMat);
-
-    // Lower Spine / Athletic Waist (overlaps pelvis & ribcage cleanly for zero-gap flexion)
-    const waistGeo = createAnatomicalSectionGeo([
-      { y: -0.040, rx: 0.132, rz: 0.095, zOffset: 0.001, frontFlat: 0.08, backGroove: 0.014 },
-      { y: 0.020, rx: 0.123, rz: 0.092, zOffset: 0.002, frontFlat: 0.08, frontGroove: 0.005, backGroove: 0.016, squareness: 0.18 },
-      { y: 0.085, rx: 0.126, rz: 0.095, zOffset: 0.002, frontFlat: 0.08, frontGroove: 0.006, backGroove: 0.016, squareness: 0.20 },
-      { y: 0.145, rx: 0.136, rz: 0.100, zOffset: 0.001, frontFlat: 0.08, frontGroove: 0.006, backGroove: 0.015, squareness: 0.22 },
-      { y: 0.175, rx: 0.138, rz: 0.099, zOffset: 0.000 },
-    ], 36);
-    addBodyMesh(rig.spineLower, waistGeo, this.bodyMat);
-
-    // Upper Spine / V-Taper Thoracic Ribcage
-    const ribGeo = createAnatomicalSectionGeo([
-      { y: -0.034, rx: 0.128, rz: 0.095, zOffset: 0.001, frontFlat: 0.08, backGroove: 0.015 },
-      { y: 0.030, rx: 0.142, rz: 0.103, zOffset: 0.002, frontFlat: 0.10, frontGroove: 0.007, backGroove: 0.016, squareness: 0.24 },
-      { y: 0.105, rx: 0.164, rz: 0.112, zOffset: 0.002, frontFlat: 0.10, frontGroove: 0.008, backGroove: 0.016, squareness: 0.28 },
-      { y: 0.165, rx: 0.176, rz: 0.114, zOffset: 0.000, frontFlat: 0.10, frontGroove: 0.009, backGroove: 0.015, pecShelf: 0.008, squareness: 0.30 },
-      { y: 0.200, rx: 0.168, rz: 0.108, zOffset: -0.002 },
-    ], 36);
-    addBodyMesh(rig.spineUpper, ribGeo, this.bodyMat);
-
-    // Upper Thorax / Shoulder Girdle with smooth built-in athletic chest & trapezius slope
-    const chestGeo = createAnatomicalSectionGeo([
-      { y: -0.034, rx: 0.170, rz: 0.110, zOffset: 0.000, frontFlat: 0.10, backGroove: 0.014, pecShelf: 0.008, squareness: 0.28 },
-      { y: 0.040, rx: 0.188, rz: 0.116, zOffset: 0.001, frontFlat: 0.10, frontGroove: 0.010, backGroove: 0.016, pecShelf: 0.016, squareness: 0.32 },
-      { y: 0.106, rx: 0.198, rz: 0.110, zOffset: -0.004, frontFlat: 0.12, frontGroove: 0.010, backGroove: 0.014, pecShelf: 0.010, squareness: 0.32 },
-      { y: 0.148, rx: 0.154, rz: 0.090, zOffset: -0.010, frontFlat: 0.12, frontGroove: 0.010, backGroove: 0.010, squareness: 0.22 },
-      { y: 0.178, rx: 0.072, rz: 0.068, zOffset: -0.010 },
-      { y: 0.192, rx: 0.048, rz: 0.048, zOffset: -0.010 },
-    ], 36);
-    addBodyMesh(rig.chest, chestGeo, this.bodyMat);
-
-    // Subtle smooth collarbone contour (flush, non-bulky)
-    const clavicleGeo = new THREE.CapsuleGeometry(0.009, 0.116, 8, 14);
-    for (const s of [1, -1]) {
-      addBodyMesh(
-        rig.chest,
-        clavicleGeo,
-        this.bodyMat,
-        s * 0.090,
-        0.136,
-        0.066,
-        0.10,
-        -s * 0.24,
-        s * 1.46,
-        0.95,
-        1.0,
-        0.65
-      );
+      g.userData.restPos = new THREE.Vector3();
+      rig.root.add(g);
+      rig[name] = g;
+      rig.allJoints.push(g);
     }
-
-    // ==================== 2. SEAMLESS NECK & SLEEK CLASSICAL SCULPTURAL HEAD ====================
-
-    // Neck extends deeply from thorax base (-0.048) all the way into cranium core (+0.168) -> ZERO NECK GAP!
-    const neckGeo = createAnatomicalSectionGeo([
-      { y: -0.048, rx: 0.074, rz: 0.072, zOffset: -0.008 },
-      { y: 0.005, rx: 0.060, rz: 0.062, zOffset: -0.007, backGroove: 0.004 },
-      { y: 0.055, rx: 0.053, rz: 0.056, zOffset: -0.006, backGroove: 0.004 },
-      { y: 0.105, rx: 0.051, rz: 0.055, zOffset: -0.007 },
-      { y: 0.145, rx: 0.050, rz: 0.054, zOffset: -0.009 },
-      { y: 0.170, rx: 0.036, rz: 0.038, zOffset: -0.010 },
-    ], 28);
-    addBodyMesh(rig.neck, neckGeo, this.bodyMat);
-
-    // Spherical cranial-neck socket inside head base guarantees zero separation at extreme neck angles
-    addBodyMesh(rig.head, new THREE.SphereGeometry(0.050, 20, 16), this.bodyMat, 0, 0.024, -0.008);
-
-    // Unified classical museum artist-mannequin head (zero cheek balls or blocky T-bar primitives!)
-    const sculptedHeadGeo = createSculptedHeadGeo();
-    addBodyMesh(rig.head, sculptedHeadGeo, this.bodyMat);
-
-    // Small, flush low-profile sculpted ears (subtle orientation cue from side/rear)
-    const earGeo = new THREE.SphereGeometry(0.020, 14, 12);
-    for (const s of [1, -1]) {
-      addBodyMesh(
-        rig.head,
-        earGeo,
-        this.bodyMat,
-        s * 0.073,
-        0.105,
-        -0.010,
-        -0.10,
-        -s * 0.22,
-        -s * 0.08,
-        0.24,
-        0.96,
-        0.58
-      );
-    }
-
-    // ==================== 3. SEAMLESS SCULPTED ARMS & ARTICULATED HANDS ====================
-
-    const upperArmGeo = createAnatomicalSectionGeo([
-      { y: -RIG_DIMS.UPPER_ARM - 0.008, rx: 0.034, rz: 0.035 },
-      { y: -0.25, rx: 0.040, rz: 0.043 },
-      { y: -0.17, rx: 0.047, rz: 0.053 },
-      { y: -0.08, rx: 0.050, rz: 0.055 },
-      { y: -0.01, rx: 0.048, rz: 0.052 },
-      { y: 0.026, rx: 0.036, rz: 0.038 },
-    ], 24);
-
-    const forearmGeo = createAnatomicalSectionGeo([
-      { y: -RIG_DIMS.FOREARM - 0.006, rx: 0.019, rz: 0.027 },
-      { y: -0.21, rx: 0.024, rz: 0.031 },
-      { y: -0.14, rx: 0.033, rz: 0.039 },
-      { y: -0.07, rx: 0.040, rz: 0.044, zOffset: 0.003 },
-      { y: -0.015, rx: 0.036, rz: 0.038 },
-      { y: 0.016, rx: 0.029, rz: 0.031 },
-    ], 24);
-
-    const shoulderJointGeo = new THREE.SphereGeometry(0.053, 22, 18);
-    const elbowJointGeo = new THREE.SphereGeometry(0.036, 18, 14);
-    const wristJointGeo = new THREE.SphereGeometry(0.023, 14, 12);
-
-    const palmGeo = createAnatomicalSectionGeo([
-      { y: -0.078, rx: 0.012, rz: 0.034, squareness: 0.35 },
-      { y: -0.050, rx: 0.014, rz: 0.036, squareness: 0.30 },
-      { y: -0.022, rx: 0.016, rz: 0.032, squareness: 0.25 },
-      { y: 0.004, rx: 0.016, rz: 0.025 },
-    ], 18);
-
-    const fingerConfigs = [
-      { z: 0.024, proxLen: 0.034, distLen: 0.030, r: 0.0076, splay: 0.09 },
-      { z: 0.008, proxLen: 0.038, distLen: 0.034, r: 0.0080, splay: 0.02 },
-      { z: -0.009, proxLen: 0.035, distLen: 0.031, r: 0.0075, splay: -0.04 },
-      { z: -0.024, proxLen: 0.028, distLen: 0.025, r: 0.0066, splay: -0.11 },
-    ];
-
-    const handRigs = {};
-
-    for (const side of [1, -1]) {
-      const sideName = side > 0 ? 'left' : 'right';
-      const sh = side > 0 ? rig.leftShoulder : rig.rightShoulder;
-      const el = side > 0 ? rig.leftElbow : rig.rightElbow;
-      const ha = side > 0 ? rig.leftHand : rig.rightHand;
-
-      addBodyMesh(sh, shoulderJointGeo, this.jointMat, 0, 0, 0, 0, 0, 0, 1.0, 1.04, 1.04);
-      addBodyMesh(sh, upperArmGeo, this.bodyMat);
-
-      addBodyMesh(el, elbowJointGeo, this.jointMat, 0, 0, 0, 0, 0, 0, 0.96, 1.0, 1.04);
-      addBodyMesh(el, forearmGeo, this.bodyMat);
-
-      addBodyMesh(ha, wristJointGeo, this.jointMat, 0, 0, 0, 0, 0, 0, 0.80, 0.95, 1.15);
-      const palmMesh = addBodyMesh(ha, palmGeo, this.bodyMat, 0, 0, 0.003);
-
-      addBodyMesh(
-        ha,
-        new THREE.SphereGeometry(0.016, 12, 10),
-        this.bodyMat,
-        -side * 0.008,
-        -0.034,
-        0.022,
-        0.2,
-        0,
-        0,
-        0.75,
-        1.45,
-        0.95
-      );
-
-      const fingersGroup = new THREE.Group();
-      fingersGroup.name = `${sideName}Fingers`;
-      fingersGroup.position.set(0, -0.075, 0.003);
-      ha.add(fingersGroup);
-
-      const fingersMidGroup = new THREE.Group();
-      fingersMidGroup.name = `${sideName}FingersMid`;
-      fingersMidGroup.position.set(0, -0.034, 0);
-      fingersGroup.add(fingersMidGroup);
-
-      const fingerMeshes = [];
-      for (const fc of fingerConfigs) {
-        const proxGeo = new THREE.CapsuleGeometry(fc.r, Math.max(0.008, fc.proxLen - fc.r * 1.4), 6, 10);
-        const prox = addBodyMesh(fingersGroup, proxGeo, this.bodyMat, 0, -fc.proxLen * 0.5, fc.z);
-        prox.userData.baseZ = fc.z;
-        prox.userData.splay = fc.splay;
-
-        const distGeo = new THREE.CapsuleGeometry(fc.r * 0.86, Math.max(0.008, fc.distLen - fc.r * 1.2), 6, 10);
-        const dist = addBodyMesh(
-          fingersMidGroup,
-          distGeo,
-          this.bodyMat,
-          0,
-          -fc.distLen * 0.5,
-          fc.z
-        );
-        dist.userData.baseZ = fc.z;
-        dist.userData.splay = fc.splay;
-        fingerMeshes.push({ prox, dist, cfg: fc });
-      }
-
-      const thumbGroup = new THREE.Group();
-      thumbGroup.name = `${sideName}Thumb`;
-      thumbGroup.position.set(-side * 0.009, -0.034, 0.030);
-      ha.add(thumbGroup);
-
-      addBodyMesh(thumbGroup, new THREE.CapsuleGeometry(0.009, 0.024, 6, 10), this.bodyMat, 0, -0.017, 0.004, 0.20, 0, 0);
-      const thumbTip = new THREE.Group();
-      thumbTip.position.set(0, -0.034, 0.009);
-      thumbGroup.add(thumbTip);
-      addBodyMesh(thumbTip, new THREE.CapsuleGeometry(0.008, 0.020, 6, 10), this.bodyMat, 0, -0.014, 0.002, 0.14, 0, 0);
-
-      ha.fingers = fingersGroup;
-      ha.fingersMid = fingersMidGroup;
-      ha.thumb = thumbGroup;
-      ha.thumbTip = thumbTip;
-
-      handRigs[sideName] = {
-        side,
-        palm: palmMesh,
-        fingers: fingersGroup,
-        fingersMid: fingersMidGroup,
-        thumb: thumbGroup,
-        thumbTip,
-        fingerMeshes,
-      };
-    }
-
-    rig.leftHandRig = handRigs.left;
-    rig.rightHandRig = handRigs.right;
-
-    const applySingleHandPose = (sideKey, mode = 'neutral') => {
-      const hr = handRigs[sideKey];
-      if (!hr) return;
-      const s = hr.side;
-
-      let mcpCurl = 0.28;
-      let pipCurl = 0.34;
-      let splayAmt = 0.0;
-      let thumbRx = 0.42;
-      let thumbRy = s * 0.12;
-      let thumbRz = -s * 0.30;
-      let thumbTipRz = -s * 0.24;
-
-      if (mode === 'flat') {
-        mcpCurl = -0.05;
-        pipCurl = 0.0;
-        splayAmt = 1.0;
-        thumbRx = 0.65;
-        thumbRy = s * 0.05;
-        thumbRz = s * 0.08;
-        thumbTipRz = 0;
-      } else if (mode === 'grip') {
-        mcpCurl = 1.28;
-        pipCurl = 1.36;
-        splayAmt = 0.0;
-        thumbRx = 0.52;
-        thumbRy = -s * 0.38;
-        thumbRz = -s * 0.88;
-        thumbTipRz = -s * 0.72;
-      } else if (mode === 'open') {
-        mcpCurl = 0.06;
-        pipCurl = 0.08;
-        splayAmt = 0.55;
-        thumbRx = 0.52;
-        thumbRy = s * 0.08;
-        thumbRz = -s * 0.12;
-        thumbTipRz = -s * 0.08;
-      }
-
-      hr.fingers.rotation.set(0, 0, -s * mcpCurl);
-      hr.fingersMid.rotation.set(0, 0, -s * pipCurl);
-      hr.thumb.rotation.set(thumbRx, thumbRy, thumbRz);
-      hr.thumbTip.rotation.set(0, 0, thumbTipRz);
-
-      for (let i = 0; i < hr.fingerMeshes.length; i++) {
-        const fm = hr.fingerMeshes[i];
-        fm.prox.rotation.x = fm.cfg.splay * splayAmt;
-        fm.dist.rotation.x = fm.cfg.splay * splayAmt * 0.35;
-      }
-    };
-
-    rig.setHandPose = (side = 'both', mode = 'neutral', _internal = false) => {
-      if (side === 'both') {
-        applySingleHandPose('left', mode);
-        applySingleHandPose('right', mode);
-        if (!_internal) {
-          this._handPoseSetThisFrame.left = true;
-          this._handPoseSetThisFrame.right = true;
-        }
-      } else if (side === 'left' || side === 'right') {
-        applySingleHandPose(side, mode);
-        if (!_internal) {
-          this._handPoseSetThisFrame[side] = true;
-        }
-      }
-    };
-
-    // Attach sleek PBR dumbbells to left & right hands
-    this.props.leftDumbbell = this._createDumbbellMesh();
-    this.props.leftDumbbell.position.set(0, -RIG_DIMS.HAND_GRIP, 0.01);
-    rig.leftHand.add(this.props.leftDumbbell);
-
-    this.props.rightDumbbell = this._createDumbbellMesh();
-    this.props.rightDumbbell.position.set(0, -RIG_DIMS.HAND_GRIP, 0.01);
-    rig.rightHand.add(this.props.rightDumbbell);
-
-    // ==================== 4. SEAMLESS LEGS & ARTICULATED ANATOMICAL FEET ====================
-
-    const thighGeo = createAnatomicalSectionGeo([
-      { y: -RIG_DIMS.THIGH - 0.012, rx: 0.045, rz: 0.049, zOffset: 0.002 },
-      { y: -0.35, rx: 0.054, rz: 0.059, zOffset: 0.004 },
-      { y: -0.24, rx: 0.069, rz: 0.076, zOffset: 0.003 },
-      { y: -0.12, rx: 0.078, rz: 0.084, zOffset: 0.000 },
-      { y: -0.02, rx: 0.076, rz: 0.079, zOffset: -0.004 },
-      { y: 0.038, rx: 0.060, rz: 0.062, zOffset: -0.004 },
-    ], 28);
-
-    const shinGeo = createAnatomicalSectionGeo([
-      { y: -RIG_DIMS.SHIN - 0.006, rx: 0.028, rz: 0.034, zOffset: -0.003 },
-      { y: -0.34, rx: 0.032, rz: 0.039, zOffset: -0.004 },
-      { y: -0.24, rx: 0.042, rz: 0.050, zOffset: -0.006 },
-      { y: -0.14, rx: 0.050, rz: 0.058, zOffset: -0.006, taperBack: 0.05 },
-      { y: -0.05, rx: 0.047, rz: 0.051, zOffset: 0.000 },
-      { y: 0.018, rx: 0.043, rz: 0.046, zOffset: 0.002 },
-    ], 26);
-
-    const hipJointGeo = new THREE.SphereGeometry(0.074, 20, 16);
-    const kneeJointGeo = new THREE.SphereGeometry(0.047, 18, 14);
-    const patellaGeo = new THREE.SphereGeometry(0.025, 14, 12);
-    const ankleJointGeo = new THREE.SphereGeometry(0.032, 16, 12);
-    const malleolusGeo = new THREE.SphereGeometry(0.010, 10, 8);
-    const achillesGeo = new THREE.CapsuleGeometry(0.011, 0.095, 6, 10);
-
-    for (const side of [1, -1]) {
-      const hi = side > 0 ? rig.leftHip : rig.rightHip;
-      const kn = side > 0 ? rig.leftKnee : rig.rightKnee;
-      const fo = side > 0 ? rig.leftFoot : rig.rightFoot;
-      const to = side > 0 ? rig.leftToes : rig.rightToes;
-
-      addBodyMesh(hi, hipJointGeo, this.jointMat, 0, 0.005, -0.004, 0, 0, 0, 1.02, 1.0, 1.04);
-      addBodyMesh(hi, thighGeo, this.bodyMat);
-
-      addBodyMesh(kn, kneeJointGeo, this.jointMat, 0, 0, 0, 0, 0, 0, 0.96, 1.02, 1.04);
-      addBodyMesh(kn, patellaGeo, this.bodyMat, 0, 0.006, 0.039, 0.08, 0, 0, 0.92, 1.04, 0.52);
-      addBodyMesh(kn, shinGeo, this.bodyMat);
-      addBodyMesh(kn, achillesGeo, this.bodyMat, 0, -0.355, -0.028, 0.06, 0, 0, 0.88, 1.0, 0.78);
-
-      // Sculpted Athletic Foot (sole flush at y = -0.060 = -RIG_DIMS.FOOT_HEIGHT)
-      addBodyMesh(fo, ankleJointGeo, this.jointMat, 0, 0, 0, 0, 0, 0, 0.92, 1.0, 1.05);
-      addBodyMesh(fo, malleolusGeo, this.bodyMat, side * 0.027, -0.006, -0.004);
-      addBodyMesh(fo, malleolusGeo, this.bodyMat, -side * 0.026, 0.002, 0.002);
-
-      // Heel Cup (bottom flush at y = -0.060)
-      addBodyMesh(fo, new THREE.SphereGeometry(0.032, 16, 12), this.bodyMat, 0, -0.030, -0.018, 0, 0, 0, 0.96, 0.94, 1.18);
-
-      // Midfoot Instep & Medial Arch (sole flush at y = -0.060)
-      const midfootGeo = createAnatomicalSectionGeo([
-        { y: -0.026, rx: 0.030, rz: 0.024, zOffset: 0.000 },
-        { y: 0.015, rx: 0.033, rz: 0.024, zOffset: -0.002, squareness: 0.25 },
-        { y: 0.062, rx: 0.036, rz: 0.020, zOffset: 0.004, squareness: 0.30 },
-        { y: 0.108, rx: 0.039, rz: 0.014, zOffset: 0.010, squareness: 0.32 },
-      ], 20);
-      addBodyMesh(fo, midfootGeo, this.bodyMat, 0, -0.036, 0.002, Math.PI / 2, 0, 0);
-
-      // Solid sole pad flush at y = -0.060
-      addBodyMesh(fo, new THREE.BoxGeometry(0.064, 0.012, 0.124), this.bodyMat, 0, -0.054, 0.044);
-
-      // Articulated Forefoot / Toe Hinge (sole flush at world y = -0.060)
-      const forefootGeo = createAnatomicalSectionGeo([
-        { y: -0.006, rx: 0.039, rz: 0.013, zOffset: -0.001, squareness: 0.34 },
-        { y: 0.028, rx: 0.037, rz: 0.011, zOffset: 0.001, squareness: 0.30 },
-        { y: 0.054, rx: 0.028, rz: 0.009, zOffset: 0.003, squareness: 0.22 },
-        { y: 0.064, rx: 0.012, rz: 0.005, zOffset: 0.006 },
-      ], 18);
-      addBodyMesh(to, forefootGeo, this.bodyMat, -side * 0.002, 0, 0, Math.PI / 2, -side * 0.08, 0);
-
-      addBodyMesh(
-        to,
-        new THREE.CapsuleGeometry(0.0095, 0.020, 6, 10),
-        this.bodyMat,
-        -side * 0.022,
-        -0.004,
-        0.044,
-        Math.PI / 2,
-        0,
-        0,
-        1.05,
-        1.0,
-        0.78
-      );
-    }
-
-    // ==================== 5. ALL 22 FLUSH-SCULPTED ACTIVE ANATOMICAL MUSCLE MESHES ====================
-    // Every inactive muscle stays hidden (smooth satin-clay body). Active muscles appear flush
-    // in deep striated crimson/coral, tagged with side ('left' | 'right' | 'center').
-
-    // 1. UPPER CHEST (clavicular pec fan sweeping from collarbone into shoulder)
-    const upperChestL = createSculptedMuscleGeo({
-      rx: 0.082,
-      ry: 0.028,
-      rz: 0.022,
-      taperTop: 0.88,
-      taperBot: 0.92,
-      flattenBack: 0.72,
-      wrapZByX: -0.020,
-      skewX: 0.012,
-      squareness: 0.28,
-    });
-    const upperChestR = mirrorGeometryX(upperChestL);
-    addMuscle('upper_chest', 'left', rig.chest, upperChestL, 0.090, 0.106, 0.100, -0.15, 0.25, -0.20);
-    addMuscle('upper_chest', 'right', rig.chest, upperChestR, -0.090, 0.106, 0.100, -0.15, -0.25, 0.20);
-
-    // 2. CHEST (broad continuous athletic pectoralis major sheet curving seamlessly across ribcage)
-    const chestPecL = createSculptedMuscleGeo({
-      rx: 0.090,
-      ry: 0.058,
-      rz: 0.028,
-      taperTop: 0.94,
-      taperBot: 0.90,
-      peakY: -0.12,
-      flattenBack: 0.76,
-      wrapZByX: -0.026,
-      skewX: 0.014,
-      squareness: 0.38,
-    });
-    const chestPecR = mirrorGeometryX(chestPecL);
-    addMuscle('chest', 'left', rig.chest, chestPecL, 0.092, 0.044, 0.110, 0.03, 0.22, -0.05);
-    addMuscle('chest', 'right', rig.chest, chestPecR, -0.092, 0.044, 0.110, 0.03, -0.22, 0.05);
-
-    // 3, 4, 5. DELTOIDS (sculpted 3-head teardrop cap wrapping seamlessly over shoulder joint)
-    const frontDeltL = createSculptedMuscleGeo({
-      rx: 0.036,
-      ry: 0.072,
-      rz: 0.028,
-      taperTop: 0.88,
-      taperBot: 0.42,
-      peakY: 0.24,
-      flattenBack: 0.64,
-      curveZ: -0.015,
-      curveX: -0.012,
-    });
-    const frontDeltR = mirrorGeometryX(frontDeltL);
-
-    const sideDeltL = createSculptedMuscleGeo({
-      rx: 0.028,
-      ry: 0.082,
-      rz: 0.042,
-      taperTop: 0.86,
-      taperBot: 0.36,
-      peakY: 0.26,
-      flattenNegX: 0.72,
-      curveX: -0.018,
-    });
-    const sideDeltR = mirrorGeometryX(sideDeltL);
-
-    const rearDeltL = createSculptedMuscleGeo({
-      rx: 0.036,
-      ry: 0.070,
-      rz: 0.028,
-      taperTop: 0.86,
-      taperBot: 0.42,
-      peakY: 0.24,
-      flattenFront: 0.64,
-      curveZ: 0.015,
-      curveX: -0.012,
-    });
-    const rearDeltR = mirrorGeometryX(rearDeltL);
-
-    addMuscle('front_delts', 'left', rig.leftShoulder, frontDeltL, 0.014, -0.034, 0.044, 0.16, 0.26, -0.14);
-    addMuscle('front_delts', 'right', rig.rightShoulder, frontDeltR, -0.014, -0.034, 0.044, 0.16, -0.26, 0.14);
-
-    addMuscle('side_delts', 'left', rig.leftShoulder, sideDeltL, 0.046, -0.030, 0.002, 0, 0, -0.16);
-    addMuscle('side_delts', 'right', rig.rightShoulder, sideDeltR, -0.046, -0.030, 0.002, 0, 0, 0.16);
-
-    addMuscle('rear_delts', 'left', rig.leftShoulder, rearDeltL, 0.015, -0.034, -0.043, -0.16, -0.26, -0.14);
-    addMuscle('rear_delts', 'right', rig.rightShoulder, rearDeltR, -0.015, -0.034, -0.043, -0.16, 0.26, 0.14);
-
-    // 6. BICEPS (sculpted anterior biceps brachii)
-    const bicepGeo = createSculptedMuscleGeo({
-      rx: 0.036,
-      ry: 0.098,
-      rz: 0.026,
-      taperTop: 0.66,
-      taperBot: 0.48,
-      peakY: -0.05,
-      flattenBack: 0.62,
-      wrapZByX: -0.010,
-    });
-    for (const s of [1, -1]) {
-      const sideTag = s > 0 ? 'left' : 'right';
-      const sh = s > 0 ? rig.leftShoulder : rig.rightShoulder;
-      addMuscle('biceps', sideTag, sh, bicepGeo, s * 0.002, -0.156, 0.038, 0.04, 0, 0);
-    }
-
-    // 7. BRACHIALIS (lateral distal upper-arm wedge between biceps & triceps)
-    const brachialisGeo = createSculptedMuscleGeo({
-      rx: 0.020,
-      ry: 0.072,
-      rz: 0.024,
-      taperTop: 0.62,
-      taperBot: 0.54,
-      flattenBack: 0.42,
-    });
-    for (const s of [1, -1]) {
-      const sideTag = s > 0 ? 'left' : 'right';
-      const sh = s > 0 ? rig.leftShoulder : rig.rightShoulder;
-      addMuscle('brachialis', sideTag, sh, brachialisGeo, s * 0.040, -0.198, 0.009, 0, 0, s * 0.06);
-    }
-
-    // 8. TRICEPS (sculpted posterior horseshoe: long + high lateral head)
-    const triLongGeo = createSculptedMuscleGeo({
-      rx: 0.028,
-      ry: 0.102,
-      rz: 0.026,
-      taperTop: 0.72,
-      taperBot: 0.48,
-      peakY: 0.14,
-      flattenFront: 0.64,
-    });
-    const triLatGeo = createSculptedMuscleGeo({
-      rx: 0.026,
-      ry: 0.084,
-      rz: 0.024,
-      taperTop: 0.74,
-      taperBot: 0.50,
-      peakY: 0.22,
-      flattenFront: 0.64,
-    });
-    for (const s of [1, -1]) {
-      const sideTag = s > 0 ? 'left' : 'right';
-      const sh = s > 0 ? rig.leftShoulder : rig.rightShoulder;
-      addMuscle('triceps', sideTag, sh, triLongGeo, -s * 0.011, -0.148, -0.038, -0.05, 0, s * 0.04);
-      addMuscle('triceps', sideTag, sh, triLatGeo, s * 0.022, -0.132, -0.034, -0.06, 0, -s * 0.14);
-    }
-
-    // 9. FOREARMS (brachioradialis sweep + flexor/extensor wrap)
-    const brachioradGeo = createSculptedMuscleGeo({
-      rx: 0.022,
-      ry: 0.102,
-      rz: 0.024,
-      taperTop: 0.70,
-      taperBot: 0.34,
-      peakY: 0.30,
-      flattenBack: 0.52,
-    });
-    const forearmFlexGeo = createSculptedMuscleGeo({
-      rx: 0.024,
-      ry: 0.098,
-      rz: 0.024,
-      taperTop: 0.74,
-      taperBot: 0.36,
-      peakY: 0.28,
-      flattenBack: 0.55,
-    });
-    const forearmExtGeo = createSculptedMuscleGeo({
-      rx: 0.022,
-      ry: 0.096,
-      rz: 0.022,
-      taperTop: 0.72,
-      taperBot: 0.36,
-      peakY: 0.26,
-      flattenFront: 0.55,
-    });
-    for (const s of [1, -1]) {
-      const sideTag = s > 0 ? 'left' : 'right';
-      const el = s > 0 ? rig.leftElbow : rig.rightElbow;
-      addMuscle('forearms', sideTag, el, brachioradGeo, s * 0.023, -0.088, 0.023, 0.07, s * 0.24, s * 0.07);
-      addMuscle('forearms', sideTag, el, forearmFlexGeo, -s * 0.012, -0.095, 0.018, 0.05, -s * 0.16, -s * 0.04);
-      addMuscle('forearms', sideTag, el, forearmExtGeo, s * 0.008, -0.098, -0.022, -0.04, s * 0.10, s * 0.04);
-    }
-
-    // 10. LATS (broad, continuous, sleek V-taper dorsal wing sweeping from lower back into armpit)
-    const latWingL = createSculptedMuscleGeo({
-      rx: 0.072,
-      ry: 0.158,
-      rz: 0.026,
-      taperTop: 0.94,
-      taperBot: 0.32,
-      peakY: 0.28,
-      flattenFront: 0.74,
-      curveZ: 0.020,
-      wrapZByX: 0.026,
-      skewX: 0.036,
-      squareness: 0.20,
-    });
-    const latWingR = mirrorGeometryX(latWingL);
-    addMuscle('lats', 'left', rig.spineUpper, latWingL, 0.128, 0.118, -0.064, 0.09, -0.56, -0.22);
-    addMuscle('lats', 'right', rig.spineUpper, latWingR, -0.128, 0.118, -0.064, 0.09, 0.56, 0.22);
-
-    // 11. UPPER BACK (sleek continuous mid-trap/rhomboid & scapular dorsal sheet + lower-trap V-wedge)
-    const upperBackSheetL = createSculptedMuscleGeo({
-      rx: 0.088,
-      ry: 0.082,
-      rz: 0.020,
-      taperTop: 0.86,
-      taperBot: 0.68,
-      peakY: 0.10,
-      flattenFront: 0.76,
-      wrapZByX: 0.024,
-      squareness: 0.24,
-    });
-    const upperBackSheetR = mirrorGeometryX(upperBackSheetL);
-    const lowerTrapVGeo = createSculptedMuscleGeo({
-      rx: 0.068,
-      ry: 0.088,
-      rz: 0.018,
-      taperTop: 0.96,
-      taperBot: 0.26,
-      peakY: 0.30,
-      flattenFront: 0.76,
-      wrapZByX: 0.016,
-    });
-    addMuscle('upper_back', 'left', rig.chest, upperBackSheetL, 0.078, 0.066, -0.104, 0.08, -0.32, 0.04);
-    addMuscle('upper_back', 'right', rig.chest, upperBackSheetR, -0.078, 0.066, -0.104, 0.08, 0.32, -0.04);
-    addMuscle('upper_back', 'center', rig.spineUpper, lowerTrapVGeo, 0, 0.130, -0.104, 0.06, 0, 0);
-
-    // 12. TRAPS (smooth upper trapezius neck-to-acromion slopes + C7 dorsal crown)
-    const trapSlopeL = createSculptedMuscleGeo({
-      rx: 0.038,
-      ry: 0.098,
-      rz: 0.026,
-      taperTop: 0.56,
-      taperBot: 0.80,
-      flattenFront: 0.64,
-      curveZ: 0.012,
-    });
-    const trapSlopeR = mirrorGeometryX(trapSlopeL);
-    addMuscle('traps', 'left', rig.chest, trapSlopeL, 0.088, 0.154, -0.038, -0.18, -0.20, 0.86);
-    addMuscle('traps', 'right', rig.chest, trapSlopeR, -0.088, 0.154, -0.038, -0.18, 0.20, -0.86);
-    addMuscle(
-      'traps',
-      'center',
-      rig.chest,
-      createSculptedMuscleGeo({ rx: 0.060, ry: 0.056, rz: 0.022, taperTop: 0.76, taperBot: 0.68, flattenFront: 0.70 }),
-      0,
-      0.136,
-      -0.088,
-      0.18,
-      0,
-      0
-    );
-
-    // 13. LOWER BACK (erector spinae twin lumbar columns — center stabilizer)
-    const erectorGeo = createSculptedMuscleGeo({
-      rx: 0.034,
-      ry: 0.112,
-      rz: 0.022,
-      taperTop: 0.76,
-      taperBot: 0.72,
-      flattenFront: 0.70,
-      curveZ: 0.008,
-    });
-    for (const s of [1, -1]) {
-      addMuscle('lower_back', 'center', rig.spineLower, erectorGeo, s * 0.044, 0.072, -0.090, 0.04, -s * 0.15, 0);
-    }
-
-    // 14. ABS (continuous sleek sculpted rectus abdominis sheets — ZERO separated bubbles!)
-    const absUpperGeo = createRectusAbdominisGeo({
-      halfWidth: 0.068,
-      height: 0.136,
-      thickness: 0.013,
-      taperTop: 0.96,
-      taperBot: 0.94,
-      curveWrap: 0.016,
-      tendonGrooves: [0.05],
-    });
-    const absLowerGeo = createRectusAbdominisGeo({
-      halfWidth: 0.062,
-      height: 0.148,
-      thickness: 0.012,
-      taperTop: 0.96,
-      taperBot: 0.56,
-      curveWrap: 0.014,
-      tendonGrooves: [0.22],
-    });
-    addMuscle('abs', 'center', rig.spineUpper, absUpperGeo, 0, 0.072, 0.098, 0.0, 0, 0);
-    addMuscle('abs', 'center', rig.spineLower, absLowerGeo, 0, 0.068, 0.093, 0.03, 0, 0);
-
-    // 15. OBLIQUES (sleek continuous curved lateral flank bands hugging the waist)
-    const obliqueLowerL = createSculptedMuscleGeo({
-      rx: 0.022,
-      ry: 0.088,
-      rz: 0.056,
-      taperTop: 0.86,
-      taperBot: 0.72,
-      flattenNegX: 0.74,
-      curveX: -0.014,
-    });
-    const obliqueLowerR = mirrorGeometryX(obliqueLowerL);
-    const obliqueUpperL = createSculptedMuscleGeo({
-      rx: 0.022,
-      ry: 0.072,
-      rz: 0.054,
-      taperTop: 0.80,
-      taperBot: 0.88,
-      flattenNegX: 0.74,
-      curveX: -0.014,
-    });
-    const obliqueUpperR = mirrorGeometryX(obliqueUpperL);
-
-    addMuscle('obliques', 'left', rig.spineLower, obliqueLowerL, 0.120, 0.068, 0.016, 0, 0.18, -0.08);
-    addMuscle('obliques', 'right', rig.spineLower, obliqueLowerR, -0.120, 0.068, 0.016, 0, -0.18, 0.08);
-    addMuscle('obliques', 'left', rig.spineUpper, obliqueUpperL, 0.132, 0.044, 0.018, 0, 0.20, -0.12);
-    addMuscle('obliques', 'right', rig.spineUpper, obliqueUpperR, -0.132, 0.044, 0.018, 0, -0.20, 0.12);
-
-    // 16. GLUTES (smooth continuous anatomical gluteus maximus shells flush over pelvis)
-    const gluteL = createSculptedMuscleGeo({
-      rx: 0.080,
-      ry: 0.104,
-      rz: 0.046,
-      taperTop: 0.84,
-      taperBot: 0.82,
-      peakY: -0.12,
-      flattenFront: 0.72,
-      wrapZByX: 0.024,
-      squareness: 0.22,
-    });
-    const gluteR = mirrorGeometryX(gluteL);
-    addMuscle('glutes', 'left', rig.pelvis, gluteL, 0.072, -0.032, -0.088, 0.10, -0.24, -0.05);
-    addMuscle('glutes', 'right', rig.pelvis, gluteR, -0.072, -0.032, -0.088, 0.10, 0.24, 0.05);
-
-    // 17. ABDUCTORS (gluteus medius & TFL outer hip contour)
-    const abductorL = createSculptedMuscleGeo({
-      rx: 0.026,
-      ry: 0.078,
-      rz: 0.058,
-      taperTop: 0.82,
-      taperBot: 0.64,
-      peakY: 0.14,
-      flattenNegX: 0.72,
-      curveX: -0.012,
-    });
-    const abductorR = mirrorGeometryX(abductorL);
-    addMuscle('abductors', 'left', rig.pelvis, abductorL, 0.140, 0.014, -0.016, 0.06, 0.04, -0.08);
-    addMuscle('abductors', 'right', rig.pelvis, abductorR, -0.140, 0.014, -0.016, 0.06, -0.04, 0.08);
-
-    // 18. QUADS (rectus femoris + sweeping vastus lateralis + iconic teardrop VMO)
-    const rectFemGeo = createSculptedMuscleGeo({
-      rx: 0.042,
-      ry: 0.170,
-      rz: 0.030,
-      taperTop: 0.82,
-      taperBot: 0.48,
-      peakY: 0.10,
-      flattenBack: 0.66,
-      wrapZByX: -0.012,
-    });
-    const vastLatL = createSculptedMuscleGeo({
-      rx: 0.034,
-      ry: 0.166,
-      rz: 0.044,
-      taperTop: 0.84,
-      taperBot: 0.46,
-      peakY: 0.12,
-      flattenNegX: 0.68,
-      curveX: -0.012,
-    });
-    const vastLatR = mirrorGeometryX(vastLatL);
-    const vmoL = createSculptedMuscleGeo({
-      rx: 0.032,
-      ry: 0.084,
-      rz: 0.028,
-      taperTop: 0.56,
-      taperBot: 0.82,
-      peakY: -0.26,
-      flattenBack: 0.64,
-    });
-    const vmoR = mirrorGeometryX(vmoL);
-
-    addMuscle('quads', 'left', rig.leftHip, rectFemGeo, 0.004, -0.194, 0.060, 0.03, 0, 0);
-    addMuscle('quads', 'right', rig.rightHip, rectFemGeo, -0.004, -0.194, 0.060, 0.03, 0, 0);
-    addMuscle('quads', 'left', rig.leftHip, vastLatL, 0.056, -0.196, 0.020, 0.02, 0.22, -0.04);
-    addMuscle('quads', 'right', rig.rightHip, vastLatR, -0.056, -0.196, 0.020, 0.02, -0.22, 0.04);
-    addMuscle('quads', 'left', rig.leftHip, vmoL, -0.031, -0.305, 0.042, 0.06, -0.26, 0.10);
-    addMuscle('quads', 'right', rig.rightHip, vmoR, 0.031, -0.305, 0.042, 0.06, 0.26, -0.10);
-
-    // 19. HAMSTRINGS (twin posterior thigh bellies flowing smoothly from gluteal fold)
-    const hamGeo = createSculptedMuscleGeo({
-      rx: 0.034,
-      ry: 0.168,
-      rz: 0.030,
-      taperTop: 0.84,
-      taperBot: 0.46,
-      peakY: 0.12,
-      flattenFront: 0.66,
-    });
-    for (const s of [1, -1]) {
-      const sideTag = s > 0 ? 'left' : 'right';
-      const hi = s > 0 ? rig.leftHip : rig.rightHip;
-      addMuscle('hamstrings', sideTag, hi, hamGeo, s * 0.024, -0.202, -0.058, -0.04, 0, -s * 0.03);
-      addMuscle('hamstrings', sideTag, hi, hamGeo, -s * 0.022, -0.200, -0.056, -0.04, 0, s * 0.03);
-    }
-
-    // 20. ADDUCTORS (medial inner thigh sweep)
-    const adductorL = createSculptedMuscleGeo({
-      rx: 0.030,
-      ry: 0.136,
-      rz: 0.044,
-      taperTop: 0.88,
-      taperBot: 0.44,
-      peakY: 0.22,
-      flattenPosX: 0.66,
-    });
-    const adductorR = mirrorGeometryX(adductorL);
-    addMuscle('adductors', 'left', rig.leftHip, adductorL, -0.054, -0.146, 0.004, 0, 0, 0.09);
-    addMuscle('adductors', 'right', rig.rightHip, adductorR, 0.054, -0.146, 0.004, 0, 0, -0.09);
-
-    // 21. CALVES (gastrocnemius diamond + soleus tapering to Achilles)
-    const gastroMedGeo = createSculptedMuscleGeo({
-      rx: 0.026,
-      ry: 0.094,
-      rz: 0.026,
-      taperTop: 0.70,
-      taperBot: 0.44,
-      peakY: 0.18,
-      flattenFront: 0.64,
-    });
-    const gastroLatGeo = createSculptedMuscleGeo({
-      rx: 0.024,
-      ry: 0.086,
-      rz: 0.024,
-      taperTop: 0.70,
-      taperBot: 0.46,
-      peakY: 0.22,
-      flattenFront: 0.64,
-    });
-    const soleusGeo = createSculptedMuscleGeo({
-      rx: 0.032,
-      ry: 0.110,
-      rz: 0.022,
-      taperTop: 0.84,
-      taperBot: 0.36,
-      peakY: 0.24,
-      flattenFront: 0.64,
-    });
-    for (const s of [1, -1]) {
-      const sideTag = s > 0 ? 'left' : 'right';
-      const kn = s > 0 ? rig.leftKnee : rig.rightKnee;
-      addMuscle('calves', sideTag, kn, gastroMedGeo, -s * 0.018, -0.136, -0.044, -0.05, 0, s * 0.07);
-      addMuscle('calves', sideTag, kn, gastroLatGeo, s * 0.019, -0.124, -0.042, -0.05, 0, -s * 0.07);
-      addMuscle('calves', sideTag, kn, soleusGeo, 0, -0.228, -0.034, -0.04, 0, 0);
-    }
-
-    // 22. TIBIALIS (crisp anterior-lateral shin strip along tibial crest)
-    const tibGeo = createSculptedMuscleGeo({
-      rx: 0.020,
-      ry: 0.138,
-      rz: 0.019,
-      taperTop: 0.76,
-      taperBot: 0.38,
-      peakY: 0.22,
-      flattenBack: 0.64,
-    });
-    for (const s of [1, -1]) {
-      const sideTag = s > 0 ? 'left' : 'right';
-      const kn = s > 0 ? rig.leftKnee : rig.rightKnee;
-      addMuscle('tibialis', sideTag, kn, tibGeo, s * 0.019, -0.174, 0.037, 0.04, s * 0.20, -s * 0.04);
-    }
-
-    rig.setHandPose('both', 'neutral', true);
+    rig.setHandPose = () => {};
     this.rig = rig;
+  }
+
+  _attachHandPoseHelper(rig) {
+    const applyOne = (side, mode) => {
+      const isLeft = side === 'left';
+      const sign = isLeft ? -1 : 1;
+      const fg = isLeft ? rig.leftFingers : rig.rightFingers;
+      const fm = isLeft ? rig.leftFingersMid : rig.rightFingersMid;
+      const th = isLeft ? rig.leftThumb : rig.rightThumb;
+      if (!fg || !fm || !th) return;
+
+      if (mode === 'grip') {
+        // Real closed fist curling tightly around dumbbell handles & gym bars!
+        fg.rotation.set(0, 0, sign * 1.45);
+        fm.rotation.set(0, 0, sign * 1.32);
+        th.rotation.set(-0.38, -sign * 0.30, sign * 0.82);
+      } else if (mode === 'flat' || mode === 'open') {
+        fg.rotation.set(0, 0, 0);
+        fm.rotation.set(0, 0, 0);
+        th.rotation.set(0, 0, 0);
+      } else {
+        // Relaxed athletic neutral fingers
+        fg.rotation.set(0, 0, sign * 0.24);
+        fm.rotation.set(0, 0, sign * 0.20);
+        th.rotation.set(-0.10, -sign * 0.12, sign * 0.20);
+      }
+    };
+
+    rig.setHandPose = (side = 'both', mode = 'neutral', isFallback = false) => {
+      if (side === 'both' || side === 'left') {
+        applyOne('left', mode);
+        if (!isFallback) this._handPoseSetThisFrame.left = true;
+      }
+      if (side === 'both' || side === 'right') {
+        applyOne('right', mode);
+        if (!isFallback) this._handPoseSetThisFrame.right = true;
+      }
+    };
+  }
+
+  _loadRiggedMannequinAndMasks() {
+    const loader = new GLTFLoader();
+    const texLoader = new THREE.TextureLoader();
+
+    const retry = async (fn, attempts = 3) => {
+      let lastErr;
+      for (let i = 0; i < attempts; i++) {
+        try {
+          return await fn();
+        } catch (err) {
+          lastErr = err;
+          await new Promise((r) => setTimeout(r, 180 * (i + 1)));
+        }
+      }
+      throw lastErr;
+    };
+
+    const loadTex = (url) =>
+      retry(() => new Promise((resolve, reject) => texLoader.load(url, resolve, undefined, reject)));
+
+    const loadGlb = (url) =>
+      retry(() => new Promise((resolve, reject) => loader.load(url, resolve, undefined, reject)));
+
+    const loadPickPixels = (url) =>
+      retry(
+        () =>
+          new Promise((resolve, reject) => {
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => {
+              const c = document.createElement('canvas');
+              c.width = img.width;
+              c.height = img.height;
+              const ctx = c.getContext('2d');
+              ctx.drawImage(img, 0, 0);
+              const data = ctx.getImageData(0, 0, img.width, img.height).data;
+              const ids = new Uint8Array(img.width * img.height);
+              for (let i = 0; i < ids.length; i++) ids[i] = data[i * 4];
+              resolve({ ids, width: img.width, height: img.height });
+            };
+            img.onerror = reject;
+            img.src = url;
+          })
+      ).catch(() => null);
+
+    const maxAniso = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+    const configureTex = (tex) => {
+      tex.flipY = false;
+      tex.colorSpace = THREE.NoColorSpace;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      tex.anisotropy = maxAniso;
+      tex.needsUpdate = true;
+      this._proceduralTextures.push(tex);
+      return tex;
+    };
+
+    // Load sequentially in tiny resilient batches (never saturates mobile/dev sockets!)
+    (async () => {
+      try {
+        const gltf = await loadGlb(RIGGED_GLB_URL);
+        if (this.isDestroyed) return;
+
+        const root = gltf.scene;
+        const bonesByName = {};
+        const allJoints = [];
+
+        root.traverse((obj) => {
+          if (obj.isBone) {
+            bonesByName[obj.name] = obj;
+            obj.userData.restPos = obj.position.clone();
+            allJoints.push(obj);
+          }
+          if (obj.isMesh) {
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            obj.frustumCulled = false;
+            if (obj.name === 'AthleticShorts') {
+              obj.material = this.shortsMat;
+              this.shortsMesh = obj;
+            } else {
+              obj.material = this.bodyMat;
+              this.bodyMesh = obj;
+            }
+          }
+        });
+
+        const rig = { root, allJoints, ...bonesByName };
+        this._attachHandPoseHelper(rig);
+        if (rig.leftHand) rig.leftHand.add(this.props.leftDumbbell);
+        if (rig.rightHand) rig.rightHand.add(this.props.rightDumbbell);
+
+        this.rig = rig;
+        this.scene.add(root);
+        this._modelLoaded = true;
+        this._syncMuscleUniforms();
+        this._stepAnimation(0);
+
+        // Now load detail + 4 mask packs + pick map cleanly (2 at a time with retry!)
+        const [detTex, m0] = await Promise.all([loadTex(DETAIL_URL), loadTex(MASK_URLS[0])]);
+        if (this.isDestroyed) return;
+        this._shaderUniforms.uDetail.value = configureTex(detTex);
+        this._shaderUniforms.uMask0.value = configureTex(m0);
+
+        const [m1, m2] = await Promise.all([loadTex(MASK_URLS[1]), loadTex(MASK_URLS[2])]);
+        if (this.isDestroyed) return;
+        this._shaderUniforms.uMask1.value = configureTex(m1);
+        this._shaderUniforms.uMask2.value = configureTex(m2);
+
+        const [m3, pickData] = await Promise.all([loadTex(MASK_URLS[3]), loadPickPixels(PICK_URL)]);
+        if (this.isDestroyed) return;
+        this._shaderUniforms.uMask3.value = configureTex(m3);
+
+        if (pickData) {
+          this._pickPixels = pickData.ids;
+          this._pickWidth = pickData.width;
+          this._pickHeight = pickData.height;
+        }
+        this._syncMuscleUniforms();
+      } catch (err) {
+        console.error('Failed to load rigged mannequin assets:', err);
+      }
+    })();
   }
 
   _initControls() {
@@ -2430,10 +1367,6 @@ export class AnatomicalViewer {
       this.isTransitioningCam = false;
     });
   }
-
-  /* =========================================================================
-     PORTRAIT & SQUARE VIEWPORT AUTO-FRAMING HELPERS
-     ========================================================================= */
 
   _computeAspectBoost() {
     const w = Math.max(1, this.container ? this.container.clientWidth : 1);
@@ -2454,7 +1387,7 @@ export class AnatomicalViewer {
   }
 
   /* =========================================================================
-     PUBLIC API (100% Backward-Compatible)
+     PUBLIC API (100% Backward-Compatible with src/app.js)
      ========================================================================= */
 
   setExercise({
@@ -2480,7 +1413,6 @@ export class AnatomicalViewer {
     this.elapsed = 0;
     this.lastPhaseLabel = '';
 
-    // Frame optimal camera with automatic portrait/square aspect boost
     if (animDef.camera) {
       this.baseCamPos.set(...animDef.camera.pos);
       this.baseCamLook.set(...animDef.camera.target);
@@ -2499,8 +1431,7 @@ export class AnatomicalViewer {
       }
     }
 
-    this._updateMuscleVisibility();
-    this._updateMuscleMaterials(0.55);
+    this._syncMuscleUniforms();
     this._stepAnimation(0);
   }
 
@@ -2508,17 +1439,18 @@ export class AnatomicalViewer {
     this.theme = theme === 'light' ? 'light' : 'dark';
     const p = THEME_PALETTES[this.theme];
 
+    this.scene.background = this.theme === 'dark' ? this._darkBgTex : null;
     this.scene.environmentIntensity = p.envIntensity;
+    this.renderer.toneMappingExposure = p.exposure;
+    this._shaderUniforms.uIsLight.value = this.theme === 'light' ? 1.0 : 0.0;
 
     this.bodyMat.color.setHex(p.bodyColor);
-    this.jointMat.color.setHex(p.jointColor);
+    this.shortsMat.color.setHex(p.shortsColor);
 
     this.floorMat.color.setHex(p.floorColor);
     this.floorMat.opacity = p.floorOpacity;
     this.floorRingMat.color.setHex(p.floorRingColor);
-    if (this._shadowCatcher) {
-      this._shadowCatcher.material.opacity = this.theme === 'dark' ? 0.34 : 0.18;
-    }
+    if (this._shadowCatcher) this._shadowCatcher.material.opacity = p.shadowOpacity;
 
     this.propDarkMat.color.setHex(p.propDark);
     this.propMetalMat.color.setHex(p.propMetal);
@@ -2527,7 +1459,6 @@ export class AnatomicalViewer {
     this.propWoodMat.color.setHex(p.propWood);
     this.propBandMat.color.setHex(p.propBand);
     this.matExerciseMat.color.setHex(p.matColor);
-
     this.wallMat.color.setHex(p.wallColor);
     this.wallMat.opacity = p.wallOpacity;
     this.wallFrameMat.color.setHex(p.wallFrameColor);
@@ -2538,12 +1469,14 @@ export class AnatomicalViewer {
 
     this.keyLight.color.setHex(p.keyColor);
     this.keyLight.intensity = p.keyIntensity;
-    this.rimLight.color.setHex(p.rimColor);
-    this.rimLight.intensity = p.rimIntensity;
     this.fillLight.color.setHex(p.fillColor);
     this.fillLight.intensity = p.fillIntensity;
-
-    this._updateMuscleMaterials(0.55);
+    this.backKeyLight.color.setHex(p.backKeyColor);
+    this.backKeyLight.intensity = p.backKeyIntensity;
+    this.rimLeftLight.color.setHex(p.rimLeftColor);
+    this.rimLeftLight.intensity = p.rimLeftIntensity;
+    this.rimRightLight.color.setHex(p.rimRightColor);
+    this.rimRightLight.intensity = p.rimRightIntensity;
   }
 
   setSlowMo(isSlow) {
@@ -2557,12 +1490,6 @@ export class AnatomicalViewer {
     this.isTransitioningCam = true;
   }
 
-  /**
-   * Switches viewer into Interactive 3D Muscle Rank Showcase mode:
-   * - Paints all 22 muscles with their earned Iron -> Diamond metallic/gem PBR tiers
-   * - Enables direct 3D tap/click muscle selection via Three.js Raycaster
-   * - Supports smooth Front <-> Back 180° flip
-   */
   setRankMode({ rankMap, selectedMuscleId = 'lats', onSelectMuscle = null }) {
     this.rankMode = true;
     this.rankMap = rankMap || {};
@@ -2578,24 +1505,22 @@ export class AnatomicalViewer {
     });
 
     this._bindRankPointerEvents();
-    this._updateMuscleVisibility();
-    this._updateMuscleMaterials(0.5);
+    this._syncMuscleUniforms();
   }
 
   updateRankData(rankMap, selectedMuscleId) {
     if (!this.rankMode) return;
     if (rankMap) this.rankMap = rankMap;
     if (selectedMuscleId !== undefined) this.selectedRankMuscleId = selectedMuscleId;
-    this._updateMuscleVisibility();
-    this._updateMuscleMaterials(0.5);
+    this._syncMuscleUniforms();
   }
 
   setRankCameraSide(side = 'front') {
     this.rankCameraSide = side === 'back' ? 'back' : 'front';
     const z = this.rankCameraSide === 'back' ? -3.05 : 3.05;
     const x = this.rankCameraSide === 'back' ? -0.22 : 0.22;
-    this.baseCamPos.set(x, 1.08, z);
-    this.baseCamLook.set(0.0, 0.96, 0.0);
+    this.baseCamPos.set(x, 1.05, z);
+    this.baseCamLook.set(0.0, 0.92, 0.0);
     this._updateFramedDefaults();
     this.targetCamPos.copy(this.defaultCamPos);
     this.targetCamLook.copy(this.defaultCamLook);
@@ -2603,16 +1528,27 @@ export class AnatomicalViewer {
   }
 
   _pickMuscleAtClientPoint(clientX, clientY) {
-    if (!this.renderer || !this.camera || !this.muscleMeshes.length) return null;
+    if (!this.renderer || !this.camera || !this.bodyMesh) return null;
     const rect = this.renderer.domElement.getBoundingClientRect();
     if (rect.width <= 0 || rect.height <= 0) return null;
+
     this._pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
     this._pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
     this._raycaster.setFromCamera(this._pointerNdc, this.camera);
-    const hits = this._raycaster.intersectObjects(this.muscleMeshes, false);
+
+    const targets = this.shortsMesh ? [this.bodyMesh, this.shortsMesh] : [this.bodyMesh];
+    const hits = this._raycaster.intersectObjects(targets, false);
     for (const h of hits) {
-      if (h.object?.visible && h.object?.userData?.muscleId) {
-        return h.object.userData.muscleId;
+      if (h.object === this.shortsMesh) {
+        return 'glutes';
+      }
+      if (h.object === this.bodyMesh && h.uv && this._pickPixels) {
+        const px = Math.max(0, Math.min(this._pickWidth - 1, Math.floor(h.uv.x * (this._pickWidth - 1))));
+        const py = Math.max(0, Math.min(this._pickHeight - 1, Math.floor(h.uv.y * (this._pickHeight - 1))));
+        const idNum = this._pickPixels[py * this._pickWidth + px];
+        if (idNum >= 1 && idNum <= UV_MUSCLE_ORDER.length) {
+          return UV_MUSCLE_ORDER[idNum - 1];
+        }
       }
     }
     return null;
@@ -2626,20 +1562,18 @@ export class AnatomicalViewer {
       this._pointerDownPos.x = e.clientX;
       this._pointerDownPos.y = e.clientY;
     };
-
     this._onPointerUp = (e) => {
       if (!this.rankMode) return;
       const dx = e.clientX - this._pointerDownPos.x;
       const dy = e.clientY - this._pointerDownPos.y;
-      if (dx * dx + dy * dy > 49) return; // Ignore orbit drags (>7px)
+      if (dx * dx + dy * dy > 49) return;
       const hitId = this._pickMuscleAtClientPoint(e.clientX, e.clientY);
       if (hitId) {
         this.selectedRankMuscleId = hitId;
-        this._updateMuscleMaterials(0.5);
+        this._syncMuscleUniforms();
         this.onRankMuscleSelect?.(hitId);
       }
     };
-
     this._onPointerMove = (e) => {
       if (!this.rankMode) return;
       const hitId = this._pickMuscleAtClientPoint(e.clientX, e.clientY);
@@ -2661,6 +1595,7 @@ export class AnatomicalViewer {
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(width, height, false);
+    if (this.composer) this.composer.setSize(width, height);
 
     this._updateFramedDefaults();
     const newBoost = this._lastAspectBoost;
@@ -2670,12 +1605,8 @@ export class AnatomicalViewer {
         this.targetCamPos.copy(this.defaultCamPos);
         this.targetCamLook.copy(this.defaultCamLook);
       } else if (this.controls) {
-        // Preserve user's chosen orbit angle while scaling distance cleanly for portrait/square
         const ratio = newBoost / prevBoost;
-        this.camera.position
-          .sub(this.controls.target)
-          .multiplyScalar(ratio)
-          .add(this.controls.target);
+        this.camera.position.sub(this.controls.target).multiplyScalar(ratio).add(this.controls.target);
         this.controls.update();
       }
     }
@@ -2685,45 +1616,25 @@ export class AnatomicalViewer {
     if (this.isDestroyed) return;
     this.isDestroyed = true;
 
-    if (this.rafId !== null) {
-      cancelAnimationFrame(this.rafId);
-      this.rafId = null;
-    }
-    if (this._resizeRafId !== null) {
-      cancelAnimationFrame(this._resizeRafId);
-      this._resizeRafId = null;
-    }
-    if (this._resizeObserver) {
-      this._resizeObserver.disconnect();
-      this._resizeObserver = null;
-    }
-    if (this.controls) {
-      this.controls.dispose();
-      this.controls = null;
-    }
+    if (this.rafId !== null) cancelAnimationFrame(this.rafId);
+    if (this._resizeRafId !== null) cancelAnimationFrame(this._resizeRafId);
+    if (this._resizeObserver) this._resizeObserver.disconnect();
+    if (this.controls) this.controls.dispose();
+    if (this.composer) this.composer.dispose();
 
     for (const tex of this._proceduralTextures) {
       if (tex) tex.dispose();
     }
     this._proceduralTextures = [];
 
-    if (this._envRT) {
-      this._envRT.dispose();
-      this._envRT = null;
-    }
-    if (this._pmremGenerator) {
-      this._pmremGenerator.dispose();
-      this._pmremGenerator = null;
-    }
+    if (this._envRT) this._envRT.dispose();
+    if (this._pmremGenerator) this._pmremGenerator.dispose();
 
     this.scene.traverse((obj) => {
       if (obj.geometry) obj.geometry.dispose();
       if (obj.material) {
-        if (Array.isArray(obj.material)) {
-          obj.material.forEach((m) => m.dispose());
-        } else {
-          obj.material.dispose();
-        }
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => m.dispose());
+        else obj.material.dispose();
       }
     });
 
@@ -2742,38 +1653,97 @@ export class AnatomicalViewer {
   }
 
   /* =========================================================================
-     INTERNAL ANIMATION, EXTENDED RESET, VISIBILITY & RENDER LOOP
+     INTERNAL UNIFORM SYNC, AUTOMATIC CLAVICLE RHYTHM & ANIMATION LOOP
      ========================================================================= */
 
-  /**
-   * Shows ONLY active (primary/secondary) muscle meshes while keeping inactive muscles
-   * hidden so the non-working body reads as a unified sleek satin-clay sculpture.
-   * For unilateral left-side demos, restricts highlights strictly to 'left' & 'center'.
-   */
-  _updateMuscleVisibility() {
-    if (this.rankMode) {
-      for (let i = 0; i < this.muscleMeshes.length; i++) {
-        this.muscleMeshes[i].visible = true;
+  _syncMuscleUniforms() {
+    const u = this._shaderUniforms;
+    const leftArr = u.uLeftMode.value;
+    const rightArr = u.uRightMode.value;
+    leftArr.fill(0);
+    rightArr.fill(0);
+
+    if (this.rankMode && this.rankMap) {
+      u.uRankMode.value = 1.0;
+      const selIdx = APP_ID_TO_UV_INDEX[this.selectedRankMuscleId];
+      u.uRankSelected.value = selIdx !== undefined ? selIdx : -1.0;
+
+      // Populate linear RGB color for each of the 16 bilateral UV regions from rankMap
+      const rankVecs = u.uRankColors.value;
+      for (let i = 0; i < UV_MUSCLE_ORDER.length; i++) {
+        const regionId = UV_MUSCLE_ORDER[i];
+        const info = this.rankMap[regionId];
+        const hex = info?.tier?.threeHex ?? 0x5c697a;
+        _tmpColor.setHex(hex); // Three.js Color stores linear RGB automatically!
+        rankVecs[i].set(_tmpColor.r, _tmpColor.g, _tmpColor.b);
       }
+
+      // Reveal glutes tier softly through compression shorts in Rank Explorer!
+      this.shortsMat.transparent = true;
+      this.shortsMat.opacity = 0.44;
+      this.shortsMat.needsUpdate = true;
       return;
     }
 
+    u.uRankMode.value = 0.0;
     const isUnilateralLeft = UNILATERAL_LEFT_ANIMS.has(this.currentAnimId);
 
-    for (let i = 0; i < this.muscleMeshes.length; i++) {
-      const m = this.muscleMeshes[i];
-      const id = m.userData.muscleId;
-      const side = m.userData.side;
-      const isActiveMuscle = this.primarySet.has(id) || this.secondarySet.has(id);
-
-      if (!isActiveMuscle) {
-        m.visible = false;
-      } else if (isUnilateralLeft && side === 'right') {
-        m.visible = false;
-      } else {
-        m.visible = true;
+    // Secondary muscles = 1.0, Primary muscles = 2.0 (primary overrides secondary on shared region)
+    for (const id of this.secondarySet) {
+      const idx = APP_ID_TO_UV_INDEX[id];
+      if (idx === undefined) continue;
+      leftArr[idx] = Math.max(leftArr[idx], 1.0);
+      if (!isUnilateralLeft || CENTER_CORE_INDICES.has(idx)) {
+        rightArr[idx] = Math.max(rightArr[idx], 1.0);
       }
     }
+    for (const id of this.primarySet) {
+      const idx = APP_ID_TO_UV_INDEX[id];
+      if (idx === undefined) continue;
+      leftArr[idx] = 2.0;
+      if (!isUnilateralLeft || CENTER_CORE_INDICES.has(idx)) {
+        rightArr[idx] = 2.0;
+      }
+    }
+
+    // Keep shorts 100% solid matte black unless glutes/abductors are PRIMARY (e.g. Glute Bridge, Hip Abduction)
+    const glutesPrimary = leftArr[12] > 1.5 || rightArr[12] > 1.5;
+    if (this.shortsMat.transparent !== glutesPrimary) {
+      this.shortsMat.transparent = glutesPrimary;
+      this.shortsMat.opacity = glutesPrimary ? 0.44 : 1.0;
+      this.shortsMat.needsUpdate = true;
+    }
+  }
+
+  /**
+   * Automatic Scapulohumeral Rhythm for all exercises:
+   * If an animation raised leftShoulder or rightShoulder without explicitly posing leftClavicle/rightClavicle,
+   * smoothly transfer ~20% of arm elevation into clavicle lift and counter-rotate the shoulder so the arm's
+   * world orientation stays identical while eliminating any upper-trap/shoulder step!
+   */
+  _applyAutoClavicleRhythm() {
+    if (!this.rig?.leftClavicle || !this.rig?.rightClavicle) return;
+
+    const adjustSide = (clav, shoulder, sign) => {
+      // Skip if animation already explicitly posed the clavicle
+      if (Math.abs(clav.rotation.z) > 0.005 || Math.abs(clav.rotation.y) > 0.005) return;
+
+      // Measure how high the humerus (-Y in shoulder local space) points upward in chest space
+      _armVec.set(0, -1, 0).applyQuaternion(shoulder.quaternion);
+      // _armVec.y ranges from -1 (arm straight down) -> 0 (horizontal 90°) -> +1 (overhead 180°)
+      const elev = Math.max(0, _armVec.y + 0.35) / 1.35; // starts gently above ~20° abduction
+      if (elev < 0.01) return;
+
+      const clavAngle = sign * Math.min(0.28, elev * 0.28);
+      clav.rotation.set(0, 0, clavAngle);
+      // Counter-rotate shoulder around Z in parent frame so arm keeps exact world direction!
+      _invClavQuat.setFromAxisAngle(_armVec.set(0, 0, 1), -clavAngle);
+      _tmpQuat.copy(_invClavQuat).multiply(shoulder.quaternion);
+      shoulder.quaternion.copy(_tmpQuat);
+    };
+
+    adjustSide(this.rig.leftClavicle, this.rig.leftShoulder, +1);
+    adjustSide(this.rig.rightClavicle, this.rig.rightShoulder, -1);
   }
 
   _resetExtendedRigAndProps() {
@@ -2810,9 +1780,7 @@ export class AnatomicalViewer {
       if (this.rig.rightToes) this.rig.rightToes.rotation.set(0, 0, 0);
       this._handPoseSetThisFrame.left = false;
       this._handPoseSetThisFrame.right = false;
-      if (this.rig.setHandPose) {
-        this.rig.setHandPose('both', 'neutral', true);
-      }
+      if (this.rig.setHandPose) this.rig.setHandPose('both', 'neutral', true);
     }
   }
 
@@ -2821,16 +1789,11 @@ export class AnatomicalViewer {
     const barGripActive = Boolean(
       p.pullupBar?.visible || p.lowBar?.visible || p.dipBars?.visible || p.band?.visible
     );
-
-    if (!this._handPoseSetThisFrame.left) {
-      if (barGripActive || p.leftDumbbell?.visible) {
-        this.rig.setHandPose('left', 'grip', true);
-      }
+    if (!this._handPoseSetThisFrame.left && (barGripActive || p.leftDumbbell?.visible)) {
+      this.rig.setHandPose('left', 'grip', true);
     }
-    if (!this._handPoseSetThisFrame.right) {
-      if (barGripActive || p.rightDumbbell?.visible || p.doorPost?.visible) {
-        this.rig.setHandPose('right', 'grip', true);
-      }
+    if (!this._handPoseSetThisFrame.right && (barGripActive || p.rightDumbbell?.visible || p.doorPost?.visible)) {
+      this.rig.setHandPose('right', 'grip', true);
     }
   }
 
@@ -2841,15 +1804,8 @@ export class AnatomicalViewer {
       const pulse = 0.5 + 0.5 * Math.sin(t * Math.PI * 2);
       const effort = 0.70 + 0.30 * pulse;
       return {
-        t,
-        progress: 1.0,
-        phase: 'iso',
-        label: 'החזקה איזומטרית',
-        effort,
-        contraction: effort,
-        cycleIndex: Math.floor(elapsed / isoCycle),
-        elapsed,
-        isIsometric: true,
+        t, progress: 1.0, phase: 'iso', label: 'החזקה איזומטרית',
+        effort, contraction: effort, cycleIndex: Math.floor(elapsed / isoCycle), elapsed, isIsometric: true,
       };
     }
 
@@ -2866,176 +1822,35 @@ export class AnatomicalViewer {
       if (localTime < d) {
         const p = smoothstep(localTime / d);
         const effort = 0.15 + 0.72 * p;
-        return {
-          t,
-          progress: p,
-          phase: 'down',
-          label: 'ירידה איטית',
-          effort,
-          contraction: effort,
-          cycleIndex,
-          elapsed,
-          isIsometric: false,
-        };
+        return { t, progress: p, phase: 'down', label: 'ירידה איטית', effort, contraction: effort, cycleIndex, elapsed, isIsometric: false };
       }
       if (localTime < d + h) {
-        return {
-          t,
-          progress: 1.0,
-          phase: 'hold',
-          label: 'עצירה',
-          effort: 1.0,
-          contraction: 1.0,
-          cycleIndex,
-          elapsed,
-          isIsometric: false,
-        };
+        return { t, progress: 1.0, phase: 'hold', label: 'עצירה', effort: 1.0, contraction: 1.0, cycleIndex, elapsed, isIsometric: false };
       }
       if (localTime < d + h + u) {
         const upFrac = (localTime - d - h) / u;
         const p = 1.0 - smoothstep(upFrac);
         const effort = 0.95 - 0.72 * upFrac;
-        return {
-          t,
-          progress: p,
-          phase: 'up',
-          label: 'עלייה',
-          effort,
-          contraction: effort,
-          cycleIndex,
-          elapsed,
-          isIsometric: false,
-        };
+        return { t, progress: p, phase: 'up', label: 'עלייה', effort, contraction: effort, cycleIndex, elapsed, isIsometric: false };
       }
-      return {
-        t,
-        progress: 0.0,
-        phase: 'up',
-        label: 'עלייה',
-        effort: 0.12,
-        contraction: 0.12,
-        cycleIndex,
-        elapsed,
-        isIsometric: false,
-      };
+      return { t, progress: 0.0, phase: 'up', label: 'עלייה', effort: 0.12, contraction: 0.12, cycleIndex, elapsed, isIsometric: false };
     }
 
     if (localTime < u) {
       const p = smoothstep(localTime / u);
       const effort = 0.18 + 0.78 * p;
-      return {
-        t,
-        progress: p,
-        phase: 'up',
-        label: 'עלייה',
-        effort,
-        contraction: effort,
-        cycleIndex,
-        elapsed,
-        isIsometric: false,
-      };
+      return { t, progress: p, phase: 'up', label: 'עלייה', effort, contraction: effort, cycleIndex, elapsed, isIsometric: false };
     }
     if (localTime < u + h) {
-      return {
-        t,
-        progress: 1.0,
-        phase: 'hold',
-        label: 'עצירה',
-        effort: 1.0,
-        contraction: 1.0,
-        cycleIndex,
-        elapsed,
-        isIsometric: false,
-      };
+      return { t, progress: 1.0, phase: 'hold', label: 'עצירה', effort: 1.0, contraction: 1.0, cycleIndex, elapsed, isIsometric: false };
     }
     if (localTime < u + h + d) {
       const downFrac = (localTime - u - h) / d;
       const p = 1.0 - smoothstep(downFrac);
       const effort = 0.88 - 0.74 * downFrac;
-      return {
-        t,
-        progress: p,
-        phase: 'down',
-        label: 'ירידה איטית',
-        effort,
-        contraction: effort,
-        cycleIndex,
-        elapsed,
-        isIsometric: false,
-      };
+      return { t, progress: p, phase: 'down', label: 'ירידה איטית', effort, contraction: effort, cycleIndex, elapsed, isIsometric: false };
     }
-    return {
-      t,
-      progress: 0.0,
-      phase: 'down',
-      label: 'ירידה איטית',
-      effort: 0.08,
-      contraction: 0.08,
-      cycleIndex,
-      elapsed,
-      isIsometric: false,
-    };
-  }
-
-  /**
-   * Modulates rich deep crimson primary & soft coral secondary emissive glow smoothly
-   * with phaseInfo.effort so muscle contraction pops with crisp myofibril striations
-   * without blowing out into flat neon orange under ACES tone mapping.
-   */
-  _updateMuscleMaterials(effort) {
-    if (this.rankMode && this.rankMap) {
-      const pulse = 0.5 + 0.5 * Math.sin(this.elapsed * 3.4);
-      for (let i = 0; i < ALL_MUSCLE_IDS.length; i++) {
-        const id = ALL_MUSCLE_IDS[i];
-        const mat = this.muscleMaterials[id];
-        const info = this.rankMap[id];
-        const tier = info?.tier;
-        const isSelected = id === this.selectedRankMuscleId;
-
-        if (tier) {
-          mat.color.setHex(tier.threeHex);
-          mat.emissive.setHex(isSelected ? tier.threeHex : tier.emissiveHex);
-          mat.emissiveIntensity = isSelected
-            ? 0.45 + 0.40 * pulse
-            : tier.level === 0
-            ? 0.05
-            : 0.24;
-          mat.roughness = isSelected ? Math.max(0.16, tier.roughness - 0.08) : tier.roughness;
-          mat.metalness = tier.metalness ?? 0.35;
-          mat.bumpScale = isSelected ? 0.024 : 0.017;
-        }
-      }
-      return;
-    }
-
-    const p = THEME_PALETTES[this.theme];
-    const clamped = Math.max(0, Math.min(1, Number.isFinite(effort) ? effort : 0.5));
-    const primaryEmissive = 0.28 + 0.52 * clamped;
-    const secondaryEmissive = 0.12 + 0.20 * clamped;
-
-    for (let i = 0; i < ALL_MUSCLE_IDS.length; i++) {
-      const id = ALL_MUSCLE_IDS[i];
-      const mat = this.muscleMaterials[id];
-      if (this.primarySet.has(id)) {
-        mat.color.setHex(p.musclePrimary);
-        mat.emissive.setHex(p.musclePrimaryEmissive);
-        mat.emissiveIntensity = primaryEmissive;
-        mat.roughness = 0.42;
-        mat.bumpScale = 0.022;
-      } else if (this.secondarySet.has(id)) {
-        mat.color.setHex(p.muscleSecondary);
-        mat.emissive.setHex(p.muscleSecondaryEmissive);
-        mat.emissiveIntensity = secondaryEmissive;
-        mat.roughness = 0.50;
-        mat.bumpScale = 0.018;
-      } else {
-        mat.color.setHex(p.muscleInactive);
-        mat.emissive.setHex(0x000000);
-        mat.emissiveIntensity = 0;
-        mat.roughness = 0.64;
-        mat.bumpScale = 0.012;
-      }
-    }
+    return { t, progress: 0.0, phase: 'down', label: 'ירידה איטית', effort: 0.08, contraction: 0.08, cycleIndex, elapsed, isIsometric: false };
   }
 
   _stepAnimation(dt) {
@@ -3046,20 +1861,21 @@ export class AnatomicalViewer {
 
     if (phaseInfo.label !== this.lastPhaseLabel) {
       this.lastPhaseLabel = phaseInfo.label;
-      if (this.onPhaseChange) {
-        this.onPhaseChange(phaseInfo.label, phaseInfo);
-      }
+      if (this.onPhaseChange) this.onPhaseChange(phaseInfo.label, phaseInfo);
     }
+
+    if (!this._modelLoaded) return;
 
     resetRigAndProps(this.rig, this.props);
     this._resetExtendedRigAndProps();
 
     animDef.animate(this.rig, this.props, phaseInfo.t, phaseInfo);
+    this._applyAutoClavicleRhythm();
     this._applySmartHandPoseFallbacks();
 
-    const dynamicEffort =
-      phaseInfo.effort !== undefined ? phaseInfo.effort : phaseInfo.contraction;
-    this._updateMuscleMaterials(dynamicEffort);
+    const dynamicEffort = phaseInfo.effort !== undefined ? phaseInfo.effort : phaseInfo.contraction;
+    this._shaderUniforms.uEffort.value = Math.max(0, Math.min(1, Number.isFinite(dynamicEffort) ? dynamicEffort : 0.65));
+    this._shaderUniforms.uRankPulse.value = 0.5 + 0.5 * Math.sin(this.elapsed * 3.4);
   }
 
   _animate(now) {
@@ -3069,9 +1885,7 @@ export class AnatomicalViewer {
     const dt = Math.min(0.05, Math.max(0, (now - this.lastFrameTime) / 1000));
     this.lastFrameTime = now;
 
-    if (this.container.clientWidth === 0 || this.container.clientHeight === 0) {
-      return;
-    }
+    if (this.container.clientWidth === 0 || this.container.clientHeight === 0) return;
 
     this._stepAnimation(dt);
 
@@ -3090,6 +1904,13 @@ export class AnatomicalViewer {
     }
 
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+
+    // Dark Mode uses selective UnrealBloomPass (bloom strictly above gray body luminance);
+    // Light Mode renders directly over the warm alabaster UI card cleanly.
+    if (this.theme === 'dark' && this.composer) {
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 }
