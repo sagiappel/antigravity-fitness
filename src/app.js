@@ -10,7 +10,7 @@ import {
 import { renderMuscleThumbnailSVG } from './components/MuscleMiniMap.js';
 import { AnatomicalViewer } from './three/AnatomicalScene.js?v=19';
 import { soundEngine } from './utils/audio.js';
-import { RANK_TIERS, computeAllMuscleRanks } from './utils/muscleRanks.js?v=12';
+import { RANK_TIERS, computeAllMuscleRanks } from './utils/muscleRanks.js?v=13';
 import {
   addCloudWaterSip,
   deleteWorkoutFromCloud,

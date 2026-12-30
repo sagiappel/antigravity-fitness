@@ -200,17 +200,17 @@ function scoreToTierInfo(score) {
 }
 
 /**
- * Evaluates a staged exercise cleanly:
- * Each stage adds a calibrated base score + rep progress inside the stage.
+ * Evaluates a staged exercise strictly inside its stage's calibrated [low, high] score range:
+ * Prevents premature tier-jumping (e.g., Stage 1-2 foundational leg/rehab work jumping to Gold!)
+ * while rewarding rep progress smoothly up to the stage's real athletic ceiling.
  */
-function evalStaged(stats, stageScores, repTargetForStage) {
+function evalStaged(stats, stageRanges, repTargetForStage) {
   if (!stats) return 0;
-  const idx = Math.min(stats.stageIdx, stageScores.length - 1);
-  const base = stageScores[idx];
-  const nextBase = stageScores[idx + 1] ?? Math.min(100, base + 15);
+  const idx = Math.min(stats.stageIdx, stageRanges.length - 1);
+  const [low, high] = stageRanges[idx];
   const repTarget = repTargetForStage[idx] || 12;
-  const repRatio = Math.max(0.2, Math.min(1.15, stats.avg / repTarget));
-  return Math.min(100, base + (nextBase - base) * Math.min(1, repRatio * 0.85));
+  const repRatio = Math.max(0.15, Math.min(1.0, stats.avg / repTarget));
+  return Math.min(100, low + (high - low) * repRatio);
 }
 
 export const MUSCLE_RANK_DEFINITIONS = [
@@ -223,9 +223,9 @@ export const MUSCLE_RANK_DEFINITIONS = [
     evaluate(state) {
       const st = getBestExerciseStats(state, 'decline_pushups');
       if (!st) return { score: 0, basis: null };
-      // Stage 0 (base): 3x12 -> ~34 (Bronze), 3x15 -> ~44 (Silver)
-      // Stage 1 (3-1-1 tempo): -> ~56 (high Silver / Gold), Stage 2 (Deficit): -> ~68 (Gold), Stage 3 (Weighted): -> ~84 (Platinum+)
-      const score = evalStaged(st, [18, 42, 58, 76, 93], [15, 15, 15, 12]);
+      // Stage 0 (base): 3x12 -> ~34 (Bronze), 3x15 -> 38 (high Bronze)
+      // Stage 1 (3-1-1 tempo): -> 42..56 (Silver), Stage 2 (Deficit): -> 58..74 (Gold), Stage 3 (Weighted): -> 76..90 (Platinum)
+      const score = evalStaged(st, [[16, 38], [38, 56], [58, 74], [76, 90]], [15, 15, 15, 12]);
       return {
         score,
         basis: `שכיבות סמיכה שיפוע שלילי (עוגן #1): ${st.bestStr} · שלב ${st.stageIdx + 1}/4${st.lastDate ? ` (${st.lastDate})` : ''}`,
@@ -257,15 +257,15 @@ export const MUSCLE_RANK_DEFINITIONS = [
 
       const candidates = [];
       if (dips) {
-        const s = evalStaged(dips, [24, 46, 66, 86], [12, 12, 10]);
+        const s = evalStaged(dips, [[22, 46], [46, 66], [68, 86]], [12, 12, 10]);
         candidates.push({ score: s, basis: `מקבילים בהטיה: ${dips.bestStr} · שלב ${dips.stageIdx + 1}/3` });
       }
       if (fp) {
-        const s = evalStaged(fp, [22, 42, 60, 78], [15, 15, 12]);
+        const s = evalStaged(fp, [[18, 40], [40, 58], [58, 74]], [15, 15, 12]);
         candidates.push({ score: s, basis: `DB Floor Press (9 ק"ג): ${fp.bestStr} · שלב ${fp.stageIdx + 1}/3` });
       }
       if (dec) {
-        const s = evalStaged(dec, [18, 40, 56, 74, 92], [15, 15, 15, 12]);
+        const s = evalStaged(dec, [[16, 38], [38, 56], [58, 74], [76, 90]], [15, 15, 15, 12]);
         candidates.push({ score: s, basis: `שכיבות סמיכה שיפוע שלילי: ${dec.bestStr} · שלב ${dec.stageIdx + 1}/4` });
       }
       if (!candidates.length) return { score: 0, basis: null };
@@ -290,7 +290,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
     evaluate(state) {
       const pk = getBestExerciseStats(state, 'pike_pushups');
       if (!pk) return { score: 0, basis: null };
-      const score = evalStaged(pk, [20, 42, 60, 78, 95], [8, 12, 10, 10]);
+      const score = evalStaged(pk, [[18, 41], [41, 58], [59, 75], [76, 90]], [8, 12, 10, 10]);
       return {
         score,
         basis: `Pike Push-ups (עוגן #2): ${pk.bestStr} · שלב ${pk.stageIdx + 1}/4${pk.lastDate ? ` (${pk.lastDate})` : ''}`,
@@ -317,7 +317,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
     evaluate(state) {
       const lr = getBestExerciseStats(state, 'lateral_raises') || getBestExerciseStats(state, 'fb_lateral_raises');
       if (!lr) return { score: 0, basis: null };
-      const score = evalStaged(lr, [20, 42, 60, 78, 94], [15, 15, 12, 15]);
+      const score = evalStaged(lr, [[18, 38], [38, 55], [56, 73], [74, 90]], [15, 15, 12, 15]);
       return {
         score,
         basis: `הרחקות כתף ביד אחת (עוגן #3): ${lr.bestStr} · שלב ${lr.stageIdx + 1}/4${lr.lastDate ? ` (${lr.lastDate})` : ''}`,
@@ -347,7 +347,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
       const fp = getBestExerciseStats(state, 'band_face_pulls');
       const wy = getBestExerciseStats(state, 'prone_wy_pull');
       if (wr) {
-        const score = evalStaged(wr, [22, 46, 66, 84], [15, 15, 14]);
+        const score = evalStaged(wr, [[20, 41], [42, 58], [59, 75]], [15, 15, 14]);
         return { score, basis: `חתירה הפוכה רחבה (עוגן #5): ${wr.bestStr} · שלב ${wr.stageIdx + 1}/3` };
       }
       if (fp) return { score: Math.min(58, 22 + fp.avg * 1.4), basis: `Band Face Pulls: ${fp.bestStr}` };
@@ -376,9 +376,8 @@ export const MUSCLE_RANK_DEFINITIONS = [
       const pu = getBestExerciseStats(state, 'overhand_pullups');
       const sr = getBestExerciseStats(state, 'supported_db_row');
       if (pu) {
-        // Real 66kg calisthenics standard: 3x8 = Silver (~46), 3x10 = Gold (~62), 3x10 tempo = high Gold (~72), Weighted +5kg = Platinum (~84)
-        const baseByStage = [26, 48, 64, 80, 95];
-        let score = evalStaged(pu, baseByStage, [9, 10, 10, 8]);
+        // Real 66kg calisthenics standard: 3x8 = Silver (~45), 3x9-10 = Gold (~60-63), tempo = high Gold (~74), Weighted +5kg = Platinum (~86)
+        let score = evalStaged(pu, [[24, 48], [46, 63], [63, 75], [76, 90]], [9, 10, 10, 8]);
         if (pu.stageIdx === 0 && pu.avg >= 8) score = Math.max(score, 45);
         return {
           score,
@@ -386,7 +385,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
         };
       }
       if (sr) {
-        const score = evalStaged(sr, [24, 44, 60], [15, 14]);
+        const score = evalStaged(sr, [[20, 42], [42, 58]], [15, 14]);
         return { score, basis: `חתירה נתמכת 9 ק"ג: ${sr.bestStr}` };
       }
       return { score: 0, basis: null };
@@ -413,14 +412,14 @@ export const MUSCLE_RANK_DEFINITIONS = [
       const wr = getBestExerciseStats(state, 'wide_inverted_rows');
       const sr = getBestExerciseStats(state, 'supported_db_row');
       if (wr) {
-        const score = evalStaged(wr, [24, 46, 66, 84], [15, 15, 14]);
+        const score = evalStaged(wr, [[20, 41], [42, 58], [59, 75]], [15, 15, 14]);
         return {
           score,
           basis: `חתירה הפוכה רחבה (עוגן #5): ${wr.bestStr} · שלב ${wr.stageIdx + 1}/3${wr.lastDate ? ` (${wr.lastDate})` : ''}`,
         };
       }
       if (sr) {
-        const score = evalStaged(sr, [24, 44, 62], [15, 14]);
+        const score = evalStaged(sr, [[20, 42], [42, 58]], [15, 14]);
         return { score, basis: `חתירה נתמכת 9 ק"ג: ${sr.bestStr} · שלב ${sr.stageIdx + 1}/2` };
       }
       return { score: 0, basis: null };
@@ -447,8 +446,8 @@ export const MUSCLE_RANK_DEFINITIONS = [
       const wr = getBestExerciseStats(state, 'wide_inverted_rows');
       const pu = getBestExerciseStats(state, 'overhand_pullups');
       if (!wr && !pu) return { score: 0, basis: null };
-      const wrS = wr ? evalStaged(wr, [22, 44, 64, 82], [15, 15, 14]) : 0;
-      const puS = pu ? evalStaged(pu, [24, 46, 62, 78, 92], [9, 10, 10, 8]) : 0;
+      const wrS = wr ? evalStaged(wr, [[20, 41], [42, 58], [59, 75]], [15, 15, 14]) : 0;
+      const puS = pu ? evalStaged(pu, [[22, 45], [44, 60], [60, 74], [75, 88]], [9, 10, 10, 8]) : 0;
       const best = puS >= wrS ? { score: puS, basis: `מתח עילי + חתירות: ${pu.bestStr}` } : { score: wrS, basis: `חתירה רחבה (עצירת שכמות): ${wr.bestStr}` };
       return best;
     },
@@ -475,7 +474,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
       const cu = getBestExerciseStats(state, 'close_chinups');
       const ur = getBestExerciseStats(state, 'underhand_narrow_rows');
       if (cu) {
-        let score = evalStaged(cu, [26, 48, 64, 80, 95], [9, 10, 10, 8]);
+        let score = evalStaged(cu, [[24, 48], [46, 63], [63, 75], [76, 90]], [9, 10, 10, 8]);
         if (cu.stageIdx === 0 && cu.avg >= 8) score = Math.max(score, 45);
         return {
           score,
@@ -483,7 +482,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
         };
       }
       if (ur) {
-        const score = evalStaged(ur, [24, 44, 62, 78], [12, 12, 12]);
+        const score = evalStaged(ur, [[20, 41], [42, 57], [58, 72]], [12, 12, 12]);
         return { score, basis: `חתירה תחתית צמודה: ${ur.bestStr} · שלב ${ur.stageIdx + 1}/3` };
       }
       return { score: 0, basis: null };
@@ -509,7 +508,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
     evaluate(state) {
       const hc = getBestExerciseStats(state, 'fb_hammer_curls') || getBestExerciseStats(state, 'hammer_curls');
       if (!hc) return { score: 0, basis: null };
-      const score = evalStaged(hc, [26, 52, 72], [12, 12]);
+      const score = evalStaged(hc, [[18, 38], [38, 56]], [12, 12]);
       return { score, basis: `כפיפות פטיש ביד אחת: ${hc.bestStr} · שלב ${hc.stageIdx + 1}/2` };
     },
     ladder: [
@@ -536,13 +535,13 @@ export const MUSCLE_RANK_DEFINITIONS = [
       const cands = [];
       if (sk) {
         cands.push({
-          score: evalStaged(sk, [20, 38, 56, 74, 92], [15, 15, 15, 12]),
+          score: evalStaged(sk, [[18, 38], [38, 56], [58, 74], [75, 90]], [15, 15, 15, 12]),
           basis: `Bodyweight Skullcrushers: ${sk.bestStr} · שלב ${sk.stageIdx + 1}/4`,
         });
       }
       if (dp) {
         cands.push({
-          score: evalStaged(dp, [24, 46, 66, 86], [12, 12, 10]),
+          score: evalStaged(dp, [[22, 46], [46, 66], [68, 86]], [12, 12, 10]),
           basis: `מקבילים בהטיה: ${dp.bestStr} · שלב ${dp.stageIdx + 1}/3`,
         });
       }
@@ -677,7 +676,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
       const bd = getBestExerciseStats(state, 'legs_core_3') || getBestExerciseStats(state, 'pull_core_3');
       const br = getBestExerciseStats(state, 'long_lever_bridge');
       if (br) {
-        const score = evalStaged(br, [26, 44, 64, 82], [12, 15, 12]);
+        const score = evalStaged(br, [[16, 32], [22, 44], [46, 62]], [12, 15, 12]);
         return {
           score,
           basis: `Bird-Dog (5 שנ׳) + גשר מנוף ארוך: ${br.bestStr} · שלב ${br.stageIdx + 1}/3`,
@@ -710,13 +709,14 @@ export const MUSCLE_RANK_DEFINITIONS = [
       const cands = [];
       if (sd) {
         cands.push({
-          score: evalStaged(sd, [24, 44, 62, 80, 95], [12, 12, 12, 12]),
+          score: evalStaged(sd, [[18, 36], [36, 54], [56, 72], [74, 90]], [12, 12, 12, 12]),
           basis: `סולם ארבע-ראשי (עוגן #7): ${sd.bestStr} · שלב ${sd.stageIdx + 1}/4`,
         });
       }
       if (ws) {
+        // Wall Sit is an isometric endurance tool: caps honestly at Silver (Gold quads = dynamic Reverse Lunges!)
         cands.push({
-          score: evalStaged(ws, [26, 40, 56, 70], [40, 50, 60]),
+          score: evalStaged(ws, [[16, 34], [22, 45], [45, 56]], [40, 50, 60]),
           basis: `ישיבת קיר 110°–120°: ${ws.bestStr} · שלב ${ws.stageIdx + 1}/3`,
         });
       }
@@ -742,7 +742,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
     evaluate(state) {
       const br = getBestExerciseStats(state, 'long_lever_bridge');
       if (!br) return { score: 0, basis: null };
-      const score = evalStaged(br, [26, 44, 66, 84], [12, 15, 12]);
+      const score = evalStaged(br, [[16, 34], [24, 45], [48, 65]], [12, 15, 12]);
       return {
         score,
         basis: `גשר חד-רגלי מנוף ארוך (עוגן #8): ${br.bestStr} · שלב ${br.stageIdx + 1}/3${br.lastDate ? ` (${br.lastDate})` : ''}`,
@@ -769,7 +769,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
     evaluate(state) {
       const br = getBestExerciseStats(state, 'long_lever_bridge');
       if (!br) return { score: 0, basis: null };
-      const score = evalStaged(br, [26, 44, 66, 84], [12, 15, 12]);
+      const score = evalStaged(br, [[16, 34], [24, 45], [48, 65]], [12, 15, 12]);
       return {
         score,
         basis: `גשר חד-רגלי (עוגן #8): ${br.bestStr} · שלב ${br.stageIdx + 1}/3`,
@@ -793,7 +793,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
     evaluate(state) {
       const ha = getBestExerciseStats(state, 'hip_abduction');
       if (!ha) return { score: 0, basis: null };
-      const score = evalStaged(ha, [26, 44, 66, 84], [20, 20, 15]);
+      const score = evalStaged(ha, [[16, 34], [22, 44], [48, 64]], [20, 20, 15]);
       return {
         score,
         basis: `הרחקת ירך על הצד: ${ha.bestStr} · שלב ${ha.stageIdx + 1}/3${ha.lastDate ? ` (${ha.lastDate})` : ''}`,
@@ -817,7 +817,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
     evaluate(state) {
       const ha = getBestExerciseStats(state, 'hip_abduction');
       if (!ha) return { score: 0, basis: null };
-      const score = Math.min(62, evalStaged(ha, [22, 36, 52], [20, 20, 15]));
+      const score = evalStaged(ha, [[16, 30], [22, 38], [38, 52]], [20, 20, 15]);
       return {
         score,
         basis: `מעטפת ירך (Supine Pillow Squeeze + Abduction): שלב ${ha.stageIdx + 1}/3`,
@@ -845,7 +845,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
       const cf = getBestExerciseStats(state, 'bent_knee_calves');
       const pg = getBestExerciseStats(state, 'legs_plyo_pogos');
       if (cf) {
-        const score = evalStaged(cf, [26, 48, 68, 86], [20, 15, 15]);
+        const score = evalStaged(cf, [[18, 38], [40, 56], [58, 74]], [20, 15, 15]);
         return {
           score,
           basis: `הרמת עקבים סולאוס (עוגן #9א): ${cf.bestStr} · שלב ${cf.stageIdx + 1}/3`,
@@ -872,7 +872,7 @@ export const MUSCLE_RANK_DEFINITIONS = [
     evaluate(state) {
       const tb = getBestExerciseStats(state, 'wall_tibialis');
       if (!tb) return { score: 0, basis: null };
-      const score = evalStaged(tb, [26, 46, 68, 86], [20, 25, 15]);
+      const score = evalStaged(tb, [[16, 34], [22, 46], [50, 68]], [20, 25, 15]);
       return {
         score,
         basis: `הרמות בהונות בקיר (עוגן #9ב): ${tb.bestStr} · שלב ${tb.stageIdx + 1}/3${tb.lastDate ? ` (${tb.lastDate})` : ''}`,
