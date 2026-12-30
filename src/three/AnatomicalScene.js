@@ -38,7 +38,7 @@ export const ALL_MUSCLE_IDS = [
   'tibialis',
 ];
 
-// 16 bilateral UV atlas regions (4 RGBA 2048x2048 masks, Left & Right split live via bind-pose X)
+// 20 bilateral UV atlas regions (5 RGBA 2048x2048 masks, Left & Right split live via bind-pose X)
 export const UV_MUSCLE_ORDER = [
   'chest',       // 0  (pack0.r)
   'front_delts', // 1  (pack0.g)
@@ -56,11 +56,14 @@ export const UV_MUSCLE_ORDER = [
   'quads',       // 13 (pack3.g)
   'hamstrings',  // 14 (pack3.b)
   'calves',      // 15 (pack3.a)
+  'tibialis',    // 16 (pack4.r — anterior-lateral shin!)
+  'upper_chest', // 17 (pack4.g — clavicular pectoralis major!)
+  'abductors',   // 18 (pack4.b — outer hip glute medius / TFL!)
+  'adductors',   // 19 (pack4.a — inner thigh!)
 ];
 
-// Map all 22 app muscle IDs onto the 16 bilateral UV atlas indices
+// Map all 22 app muscle IDs onto the 20 dedicated bilateral UV atlas indices
 const APP_ID_TO_UV_INDEX = {
-  upper_chest: 0,
   chest: 0,
   front_delts: 1,
   side_delts: 2,
@@ -76,12 +79,13 @@ const APP_ID_TO_UV_INDEX = {
   abs: 10,
   obliques: 11,
   glutes: 12,
-  abductors: 12,
   quads: 13,
-  adductors: 13,
   hamstrings: 14,
   calves: 15,
-  tibialis: 15,
+  tibialis: 16,
+  upper_chest: 17,
+  abductors: 18,
+  adductors: 19,
 };
 
 // Center-torso stabilizing muscles stay bilateral even during unilateral left-limb demos
@@ -98,13 +102,14 @@ const UNILATERAL_LEFT_ANIMS = new Set([
 ]);
 
 // Versioned static asset paths (resolved relative to document root)
-const ASSET_VER = 'v4';
+const ASSET_VER = 'v5';
 const RIGGED_GLB_URL = `./assets/models/mannequin/athletic_male_rigged.glb?${ASSET_VER}`;
 const MASK_URLS = [
   `./assets/models/mannequin/masks/masks_pack0_2k.png?${ASSET_VER}`,
   `./assets/models/mannequin/masks/masks_pack1_2k.png?${ASSET_VER}`,
   `./assets/models/mannequin/masks/masks_pack2_2k.png?${ASSET_VER}`,
   `./assets/models/mannequin/masks/masks_pack3_2k.png?${ASSET_VER}`,
+  `./assets/models/mannequin/masks/masks_pack4_2k.png?${ASSET_VER}`,
 ];
 const DETAIL_URL = `./assets/models/mannequin/masks/muscle_detail_2k.png?${ASSET_VER}`;
 const PICK_URL = `./assets/models/mannequin/masks/muscle_pick_256.png?${ASSET_VER}`;
@@ -303,21 +308,22 @@ export class AnatomicalViewer {
     this._onPointerUp = null;
     this._onPointerMove = null;
 
-    // Shader uniforms for all 16 bilateral 2K UV masks (32 L/R independently controllable)
+    // Shader uniforms for all 20 bilateral 2K UV masks (40 L/R independently controllable)
     this._shaderUniforms = {
       uMask0: { value: createPlaceholderTexture(0, 0, 0, 0) },
       uMask1: { value: createPlaceholderTexture(0, 0, 0, 0) },
       uMask2: { value: createPlaceholderTexture(0, 0, 0, 0) },
       uMask3: { value: createPlaceholderTexture(0, 0, 0, 0) },
+      uMask4: { value: createPlaceholderTexture(0, 0, 0, 0) },
       uDetail: { value: createPlaceholderTexture(255, 128, 0, 255) },
-      uLeftMode: { value: new Float32Array(16) },
-      uRightMode: { value: new Float32Array(16) },
+      uLeftMode: { value: new Float32Array(20) },
+      uRightMode: { value: new Float32Array(20) },
       uEffort: { value: 0.65 },
       uIsLight: { value: this.theme === 'light' ? 1.0 : 0.0 },
       uRankMode: { value: 0.0 },
       uRankSelected: { value: -1.0 },
       uRankPulse: { value: 0.5 },
-      uRankColors: { value: Array.from({ length: 16 }, () => new THREE.Vector3(0.4, 0.44, 0.52)) },
+      uRankColors: { value: Array.from({ length: 20 }, () => new THREE.Vector3(0.4, 0.44, 0.52)) },
     };
 
     // Build Studio PBR Three.js Core
@@ -497,15 +503,16 @@ export class AnatomicalViewer {
            uniform sampler2D uMask1;
            uniform sampler2D uMask2;
            uniform sampler2D uMask3;
+           uniform sampler2D uMask4;
            uniform sampler2D uDetail;
-           uniform float uLeftMode[16];
-           uniform float uRightMode[16];
+           uniform float uLeftMode[20];
+           uniform float uRightMode[20];
            uniform float uEffort;
            uniform float uIsLight;
            uniform float uRankMode;
            uniform float uRankSelected;
            uniform float uRankPulse;
-           uniform vec3 uRankColors[16];
+           uniform vec3 uRankColors[20];
            varying vec2 vMuscleUv;
            varying float vBindSideX;
 
@@ -515,16 +522,18 @@ export class AnatomicalViewer {
              vec4 m1 = texture2D(uMask1, sampleUv);
              vec4 m2 = texture2D(uMask2, sampleUv);
              vec4 m3 = texture2D(uMask3, sampleUv);
+             vec4 m4 = texture2D(uMask4, sampleUv);
 
-             float vals[16];
+             float vals[20];
              vals[0]  = m0.r; vals[1]  = m0.g; vals[2]  = m0.b; vals[3]  = m0.a;
              vals[4]  = m1.r; vals[5]  = m1.g; vals[6]  = m1.b; vals[7]  = m1.a;
              vals[8]  = m2.r; vals[9]  = m2.g; vals[10] = m2.b; vals[11] = m2.a;
              vals[12] = m3.r; vals[13] = m3.g; vals[14] = m3.b; vals[15] = m3.a;
+             vals[16] = m4.r; vals[17] = m4.g; vals[18] = m4.b; vals[19] = m4.a;
 
              float pSum = 0.0;
              float sSum = 0.0;
-             for (int i = 0; i < 16; i++) {
+             for (int i = 0; i < 20; i++) {
                float mode = isLeft ? uLeftMode[i] : uRightMode[i];
                if (mode > 1.5) {
                  pSum += vals[i];
@@ -581,15 +590,21 @@ export class AnatomicalViewer {
              vec4 m1 = texture2D(uMask1, vMuscleUv);
              vec4 m2 = texture2D(uMask2, vMuscleUv);
              vec4 m3 = texture2D(uMask3, vMuscleUv);
-             float vals[16];
-             vals[0]  = m0.r; vals[1]  = m0.g; vals[2]  = m0.b; vals[3]  = m0.a;
+             vec4 m4 = texture2D(uMask4, vMuscleUv);
+             float vals[20];
+             // Keep upper_chest cleanly layered over chest & abductors/adductors cleanly separated in Rank mode
+             vals[0]  = m0.r * (1.0 - m4.g * 0.85);
+             vals[1]  = m0.g; vals[2]  = m0.b; vals[3]  = m0.a;
              vals[4]  = m1.r; vals[5]  = m1.g; vals[6]  = m1.b; vals[7]  = m1.a;
              vals[8]  = m2.r; vals[9]  = m2.g; vals[10] = m2.b; vals[11] = m2.a;
-             vals[12] = m3.r; vals[13] = m3.g; vals[14] = m3.b; vals[15] = m3.a;
+             vals[12] = m3.r * (1.0 - m4.b * 0.85);
+             vals[13] = m3.g * (1.0 - m4.a * 0.85);
+             vals[14] = m3.b; vals[15] = m3.a;
+             vals[16] = m4.r; vals[17] = m4.g; vals[18] = m4.b; vals[19] = m4.a;
 
              vec3 blendedCol = vec3(0.0);
              float totalW = 0.0;
-             for (int i = 0; i < 16; i++) {
+             for (int i = 0; i < 20; i++) {
                if (vals[i] > 0.02) {
                  blendedCol += uRankColors[i] * vals[i];
                  totalW += vals[i];
@@ -1335,9 +1350,13 @@ export class AnatomicalViewer {
         this._shaderUniforms.uMask1.value = configureTex(m1);
         this._shaderUniforms.uMask2.value = configureTex(m2);
 
-        const [m3, pickData] = await Promise.all([loadTex(MASK_URLS[3]), loadPickPixels(PICK_URL)]);
+        const [m3, m4] = await Promise.all([loadTex(MASK_URLS[3]), loadTex(MASK_URLS[4])]);
         if (this.isDestroyed) return;
         this._shaderUniforms.uMask3.value = configureTex(m3);
+        this._shaderUniforms.uMask4.value = configureTex(m4);
+
+        const pickData = await loadPickPixels(PICK_URL);
+        if (this.isDestroyed) return;
 
         if (pickData) {
           this._pickPixels = pickData.ids;
@@ -1706,11 +1725,11 @@ export class AnatomicalViewer {
       }
     }
 
-    // Keep shorts 100% solid matte black unless glutes/abductors are PRIMARY (e.g. Glute Bridge, Hip Abduction)
-    const glutesPrimary = leftArr[12] > 1.5 || rightArr[12] > 1.5;
-    if (this.shortsMat.transparent !== glutesPrimary) {
-      this.shortsMat.transparent = glutesPrimary;
-      this.shortsMat.opacity = glutesPrimary ? 0.44 : 1.0;
+    // Keep shorts 100% solid matte black unless glutes [12] or abductors [18] are PRIMARY
+    const hipPrimary = leftArr[12] > 1.5 || rightArr[12] > 1.5 || leftArr[18] > 1.5 || rightArr[18] > 1.5;
+    if (this.shortsMat.transparent !== hipPrimary) {
+      this.shortsMat.transparent = hipPrimary;
+      this.shortsMat.opacity = hipPrimary ? 0.44 : 1.0;
       this.shortsMat.needsUpdate = true;
     }
   }
