@@ -1236,23 +1236,25 @@ export const EXERCISE_ANIMATIONS = {
   /* =========================================================================
      16. SIDE-LYING HIP ABDUCTION (Pelvis locked vertically with 3.5° forward
          bias, top leg -8° behind midline, neutral/slightly-down toes, capped
-         cleanly at 35° pure glute medius peak with zero lumbar hitching!)
+         cleanly at 35° pure glute medius peak with zero lumbar hitching!
+         Bottom arm & shoulder rest cleanly ON TOP of mat with zero clipping.)
      ========================================================================= */
   hip_abduction: {
     order: 'up-first',
-    camera: { pos: [0.35, 1.05, 2.75], target: [0.0, 0.34, 0.0] },
+    camera: { pos: [0.20, 1.34, 2.78], target: [0.08, 0.28, 0.0] },
     animate(rig, props, t, phaseInfo) {
       const p = phaseInfo.progress; // 0 = hovering in tension, 1 = crisp 35° glute medius peak
       props.mat.visible = true;
       props.mat.rotation.set(0, Math.PI / 2, 0);
 
-      // Lying cleanly on RIGHT side along X-axis (head at -X, feet at +X, front facing +Z)
-      // Slight +0.06 rad forward roll keeps pelvis locked strictly vertical (zero roll back!)
-      rig.pelvis.position.set(0.02, 0.155, 0);
+      // Lying cleanly on RIGHT side along X-axis (head at -X, feet at +X, front facing +Z).
+      // Athletic male outer shoulder/hip half-width is ~0.22m, so pelvis sits at y=0.225
+      // keeping outer right hip & shoulder flush ON TOP of the mat (y >= 0.016) with zero clipping!
+      rig.pelvis.position.set(0.06, 0.225, 0);
       rig.pelvis.rotation.set(0.06, 0, Math.PI / 2);
-      // Spine strictly horizontal & immobile (zero QL waist hitching!)
-      rig.spineLower.rotation.set(0, 0, 0.0);
-      rig.spineUpper.rotation.set(0, 0, -0.02);
+      // Slight upward ribcage lift (-0.05 rad) keeps lower shoulder comfortably on top of mat
+      rig.spineLower.rotation.set(0, 0, -0.02);
+      rig.spineUpper.rotation.set(0, 0, -0.05);
       rig.neck.rotation.set(0, 0, -0.10);
 
       // Working top LEFT leg: -8° hip extension (+0.14 rx), slight internal rotation (-0.09 ry ->
@@ -1262,24 +1264,27 @@ export const EXERCISE_ANIMATIONS = {
       rig.leftKnee.rotation.set(0.04, 0, 0);
       rig.leftFoot.rotation.set(-0.18, 0, 0);
 
-      // Bottom RIGHT leg bent 45° hip / 75° knee for wide ground stability
+      // Bottom RIGHT leg bent 45° hip / 75° knee resting firmly ON TOP of mat for stability
       rig.rightHip.rotation.order = 'XZY';
-      rig.rightHip.rotation.set(-0.78, 0, -0.04);
-      rig.rightKnee.rotation.set(1.30, 0, 0);
+      rig.rightHip.rotation.set(-0.78, 0, -0.12);
+      rig.rightKnee.rotation.set(1.26, 0, 0);
+      rig.rightFoot.rotation.set(0.12, 0, 0);
 
-      // Bottom RIGHT arm bent under head on mat
-      rig.rightShoulder.rotation.order = 'XZY';
-      rig.rightShoulder.rotation.set(-0.22, 0, -2.55);
-      rig.rightElbow.rotation.set(-1.55, 0, 0);
+      // Bottom RIGHT arm solved via world-space IK: extended overhead along mat (-X) under head,
+      // strictly ON TOP of mat (y >= 0.052) so it NEVER clips through the mat or floor!
+      _tR.set(-0.84, 0.056, 0.05);
+      _pR.set(-0.56, 0.072, 0.18);
+      solveTwoBoneLimb(rig.rightShoulder, rig.rightElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tR, _pR, 'arm');
+      alignHandFlatOnFloor(rig.rightHand, -1, -1.0, 0.0);
 
-      // Top LEFT stabilizing hand planted flat on mat in front of chest
-      _tL.set(-0.22, 0.038, 0.24);
-      _pL.set(-0.34, 0.34, 0.26);
+      // Top LEFT stabilizing hand planted flat on mat in front of chest with relaxed forward elbow
+      _tL.set(-0.16, 0.042, 0.25);
+      _pL.set(-0.18, 0.24, 0.46);
       solveTwoBoneLimb(rig.leftShoulder, rig.leftElbow, RIG_DIMS.UPPER_ARM, RIG_DIMS.FOREARM, _tL, _pL, 'arm');
       alignHandFlatOnFloor(rig.leftHand, 1, 0.0, 1.0);
 
       setHand(rig, 'left', 'flat');
-      setHand(rig, 'right', 'open');
+      setHand(rig, 'right', 'flat');
     },
   },
 

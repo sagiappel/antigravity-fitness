@@ -11,7 +11,7 @@ import {
   RIG_DIMS,
   resetRigAndProps,
   smoothstep,
-} from './exerciseAnimations.js?v=16';
+} from './exerciseAnimations.js?v=19';
 
 export const ALL_MUSCLE_IDS = [
   'upper_chest',
@@ -1697,9 +1697,10 @@ export class AnatomicalViewer {
         rankVecs[i].set(_tmpColor.r, _tmpColor.g, _tmpColor.b);
       }
 
-      // Reveal glutes tier softly through compression shorts in Rank Explorer!
+      // Reveal glutes & abductors tiers cleanly through compression shorts in Rank Explorer!
       this.shortsMat.transparent = true;
-      this.shortsMat.opacity = 0.44;
+      this.shortsMat.opacity = 0.26;
+      this.shortsMat.depthWrite = false;
       this.shortsMat.needsUpdate = true;
       return;
     }
@@ -1729,7 +1730,8 @@ export class AnatomicalViewer {
     const hipPrimary = leftArr[12] > 1.5 || rightArr[12] > 1.5 || leftArr[18] > 1.5 || rightArr[18] > 1.5;
     if (this.shortsMat.transparent !== hipPrimary) {
       this.shortsMat.transparent = hipPrimary;
-      this.shortsMat.opacity = hipPrimary ? 0.44 : 1.0;
+      this.shortsMat.opacity = hipPrimary ? 0.22 : 1.0;
+      this.shortsMat.depthWrite = !hipPrimary;
       this.shortsMat.needsUpdate = true;
     }
   }
